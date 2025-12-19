@@ -4,9 +4,12 @@
              xmlns:skia="clr-namespace:SkiaSharp.Views.Maui.Controls;assembly=SkiaSharp.Views.Maui.Controls"
              x:Class="Ayla.View.MainPage">
 
-    <Grid BackgroundColor="Black">
-        <skia:SKCanvasView x:Name="canvasView" PaintSurface="OnPaintSurface" />
-        <Label x:Name="StatusLabel" Text="Initializing..." TextColor="White" HorizontalOptions="Center" VerticalOptions="End" Margin="20" />
+    <Grid BackgroundColor="Black" RowDefinitions="*,Auto">
+        <Grid Grid.Row="0" ColumnDefinitions="*,*">
+            <skia:SKCanvasView x:Name="inputCanvasView" PaintSurface="OnPaintInputSurface" Grid.Column="0" />
+            <skia:SKCanvasView x:Name="processedCanvasView" PaintSurface="OnPaintProcessedSurface" Grid.Column="1" />
+        </Grid>
+        <Label x:Name="StatusLabel" Grid.Row="1" Text="Initializing..." TextColor="White" HorizontalOptions="Center" VerticalOptions="End" Margin="20" />
     </Grid>
 
 </ContentPage>

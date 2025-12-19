@@ -10,7 +10,8 @@ public partial class MainPage : ContentPage
 {
 	private Ayla.GPU.SlidingWindowMode? _slidingWindow;
 	private MemoryBuffer1D<byte, Stride1D.Dense>? _inputBuffer;
-	private SKBitmap? _bitmap;
+	private SKBitmap? _inputBitmap;
+	private SKBitmap? _processedBitmap;
 	private CancellationTokenSource? _cts;
 	private byte[]? _latestFrame;
 
@@ -49,7 +50,8 @@ public partial class MainPage : ContentPage
 			var gpu = Ayla.GPU.GPU.gpu;
 			_slidingWindow = new Ayla.GPU.SlidingWindowMode(gpu, width, height, windowSize);
 			_inputBuffer = gpu.Allocate1D<byte>(width * height);
-			_bitmap = new SKBitmap(width, height, SKColorType.Gray8, SKAlphaType.Opaque);
+			_inputBitmap = new SKBitmap(width, height, SKColorType.Gray8, SKAlphaType.Opaque);
+			_processedBitmap = new SKBitmap(width, height, SKColorType.Gray8, SKAlphaType.Opaque);
 
 			_cts = new CancellationTokenSource();
 			var token = _cts.Token;
@@ -93,16 +95,26 @@ public partial class MainPage : ContentPage
 
 						_inputBuffer.CopyFromCPU(frameData);
 						var frameView = new ArrayView2D<byte, Stride2D.DenseX>(_inputBuffer.View, new LongIndex2D(width, height), new Stride2D.DenseX());
+
+						// Copy input to its bitmap
+						lock (_inputBitmap)
+						{
+							frameView.BaseView.CopyToCPU(_inputBitmap.GetPixelSpan());
+						}
 						
 						var resultView = _slidingWindow.ProcessFrame(frameView);
 						
-						// Copy back to bitmap
-						lock (_bitmap)
+						// Copy back to processed bitmap
+						lock (_processedBitmap)
 						{
-							resultView.BaseView.CopyToCPU(_bitmap.GetPixelSpan());
+							resultView.BaseView.CopyToCPU(_processedBitmap.GetPixelSpan());
 						}
 
-						MainThread.BeginInvokeOnMainThread(() => canvasView.InvalidateSurface());
+						MainThread.BeginInvokeOnMainThread(() =>
+						{
+							inputCanvasView.InvalidateSurface();
+							processedCanvasView.InvalidateSurface();
+						});
 					}
 				}
 				catch (OperationCanceledException) { }
@@ -118,16 +130,42 @@ public partial class MainPage : ContentPage
 		}
 	}
 
-	private void OnPaintSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e)
+	private void OnPaintInputSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e)
 	{
 		var canvas = e.Surface.Canvas;
 		canvas.Clear(SKColors.Black);
 
-		if (_bitmap != null)
+		if (_inputBitmap != null)
 		{
-			lock (_bitmap)
+			lock (_inputBitmap)
 			{
-				canvas.DrawBitmap(_bitmap, e.Info.Rect);
+				var info = e.Info;
+				float scale = Math.Min((float)info.Width / _inputBitmap.Width, (float)info.Height / _inputBitmap.Height);
+				float w = _inputBitmap.Width * scale;
+				float h = _inputBitmap.Height * scale;
+				float x = (info.Width - w) / 2f;
+				float y = (info.Height - h) / 2f;
+				canvas.DrawBitmap(_inputBitmap, new SKRect(x, y, x + w, y + h));
+			}
+		}
+	}
+
+	private void OnPaintProcessedSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e)
+	{
+		var canvas = e.Surface.Canvas;
+		canvas.Clear(SKColors.Black);
+
+		if (_processedBitmap != null)
+		{
+			lock (_processedBitmap)
+			{
+				var info = e.Info;
+				float scale = Math.Min((float)info.Width / _processedBitmap.Width, (float)info.Height / _processedBitmap.Height);
+				float w = _processedBitmap.Width * scale;
+				float h = _processedBitmap.Height * scale;
+				float x = (info.Width - w) / 2f;
+				float y = (info.Height - h) / 2f;
+				canvas.DrawBitmap(_processedBitmap, new SKRect(x, y, x + w, y + h));
 			}
 		}
 	}
