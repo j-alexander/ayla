@@ -29,7 +29,7 @@ public partial class MainPage : ContentPage
 				return;
 			}
 
-			var device = devices.Head;
+			var device = devices.FirstOrDefault(d => d.Description == "Logitech BRIO (DirectShow)") ?? devices.Head;
 			var formats = Ayla.Capture.Devices.formats(device);
 			if (formats.IsEmpty)
 			{
@@ -49,10 +49,7 @@ public partial class MainPage : ContentPage
 			_bitmap = new SKBitmap(width, height, SKColorType.Gray8, SKAlphaType.Opaque);
 
 			_cts = new CancellationTokenSource();
-			var stream = Ayla.Capture.stream(device, format);
-
-			// AsyncSeq to IAsyncEnumerable
-			var enumerable = (System.Collections.Generic.IAsyncEnumerable<byte[]>)stream;
+			var enumerable = Ayla.Capture.stream(device, format);
 
 			await foreach (var frameData in enumerable.WithCancellation(_cts.Token))
 			{

@@ -19,8 +19,8 @@ module Capture =
         let formats(descriptor:CaptureDeviceDescriptor) =
             descriptor.Characteristics
             |> List.ofArray
-        
-    let stream(device:CaptureDeviceDescriptor, format:VideoCharacteristics) =
+
+    let private streamInternal(device:CaptureDeviceDescriptor, format:VideoCharacteristics) =
         let cts = new CancellationTokenSource()
         let queue = new BlockingCollection<byte[]>()
         
@@ -47,14 +47,5 @@ module Capture =
                 queue.Dispose()
         }
 
-    let pinnedStream (device:CaptureDeviceDescriptor, format:VideoCharacteristics) (gpu: Accelerator) =
-        stream(device, format)
-        |> AsyncSeq.map (fun bytes ->
-            let pinned = gpu.AllocatePageLocked1D<byte>(int64 bytes.Length)
-            // Use Pin to get a pointer or just copy?
-            // PageLockedArray1D has a property 'pinned.Memory' in some versions, or 'pinned.GetAsSpan()'
-            // Let's try to just copy via loop if nothing else works, but it's not ideal for "Pinned Memory" performance.
-            // Actually, PageLockedArray1D implements IMemoryBuffer.
-            // Let's try to use gpu.CopyToAccelerator
-            ()
-            pinned)
+    let stream(device:CaptureDeviceDescriptor, format:VideoCharacteristics) =
+        streamInternal(device, format) |> AsyncSeq.toAsyncEnum
