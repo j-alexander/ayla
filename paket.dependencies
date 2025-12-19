@@ -2,7 +2,11 @@ source https://api.nuget.org/v3/index.json
 framework: net80
 storage: none
 nuget FlashCap
+nuget FSharp.Control.AsyncSeq
 nuget FSharp.Core
+nuget ILGPU
+nuget ILGPU.Algorithms
 nuget Microsoft.NET.Test.Sdk
 nuget NUnit ~> 3
 nuget NUnit3TestAdapter
+nuget SkiaSharp

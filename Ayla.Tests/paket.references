@@ -3,3 +3,7 @@ Microsoft.NET.Test.Sdk
 NUnit
 NUnit3TestAdapter
 FSharp.Core
+ILGPU
+ILGPU.Algorithms
+FSharp.Control.AsyncSeq
+SkiaSharp

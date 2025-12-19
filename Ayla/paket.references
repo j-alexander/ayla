@@ -1,2 +1,6 @@
 FlashCap
 FSharp.Core
+ILGPU
+ILGPU.Algorithms
+FSharp.Control.AsyncSeq
+SkiaSharp
