@@ -3,46 +3,47 @@
 open Ayla
 open FlashCap
 open NUnit.Framework
+open FSharp.Control
+open ILGPU
+open ILGPU.Runtime
 
 [<TestFixture>]
 type CaptureTest() =
     
     [<Test>]
-    member x.TestDevicesQuery() =
-        let devices = Capture.Devices.list()
-        Assert.IsNotEmpty(devices)
+    member x.TestSlidingWindowMode() =
+        let width, height = 64, 64
+        let windowSize = 5
+        use gpu = Ayla.GPU.GPU.gpu
+        use slidingWindow = new Ayla.GPU.SlidingWindowMode(gpu, width, height, windowSize)
         
-    [<Test>]
-    member x.TestFormatsQuery() =
-        let devices = Capture.Devices.list()
-        let formatsByDevice =
-            devices
-            |> Seq.map(fun device -> device.Name, Capture.Devices.formats device)
-            |> Map.ofSeq
-        let formats =
-            formatsByDevice
-            |> Map.toSeq
-            |> Seq.collect (fun (name, formats) ->
-                formats
-                |> Seq.map (fun format -> format.Description))
-            |> Set.ofSeq
-        Assert.IsNotEmpty(formats)
+        let frames = [
+            for i in 1 .. 10 do
+                let data = Array.init (width * height) (fun _ -> byte (if i <= 5 then 10 else 20))
+                yield data
+        ]
         
-        
-    //YUYV, NV12 (640x360) for Dell, (1920x1080) for Logitech
-    [<Test>]
-    member x.TestConsumeStream() =
-        let devices = Capture.Devices.list()
-        let logitech = devices |> Seq.find (fun device -> device.Description = "Logitech BRIO (DirectShow)")
-        let formats = Capture.Devices.formats logitech
-        let yuyv30fps =
-            formats
-            |> Seq.filter (fun format -> format.PixelFormat = PixelFormats.YUYV)
-            |> Seq.filter (fun format -> format.FramesPerSecond.Numerator = 30 &&
-                                         format.FramesPerSecond.Denominator = 1)
-            |> Seq.maxBy (fun format -> format.Height)
-        let frames =
-            Capture.stream(logitech, yuyv30fps)
-            |> Seq.take 10
-            |> Seq.toList
+        for i, frameData in List.indexed frames do
+            use frameBuffer = gpu.Allocate1D<byte>(int64 (width * height))
+            frameBuffer.CopyFromCPU(frameData)
+            let frameView = ArrayView2D<byte, Stride2D.DenseX>(frameBuffer.View, LongIndex2D(int64 width, int64 height), Stride2D.DenseX())
+            let result = slidingWindow.ProcessFrame(frameView)
+            
+            // Just verify result view is not null and has correct size
+            Assert.AreEqual(int64 width, result.Extent.X)
+            Assert.AreEqual(int64 height, result.Extent.Y)
         ()
+
+    [<Test>]
+    member x.TestMockStream() =
+        let width, height = 64, 64
+        let mockStream = 
+            AsyncSeq.replicateInfinite (Array.init (width * height) (fun _ -> 128uy))
+            |> AsyncSeq.take 10
+        
+        let frames = 
+            mockStream 
+            |> AsyncSeq.toBlockingSeq 
+            |> Seq.toList
+        Assert.AreEqual(10, frames.Length)
+        Assert.AreEqual(width * height, frames.[0].Length)

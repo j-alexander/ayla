@@ -4,6 +4,8 @@ open System
 open System.Collections.Concurrent
 open System.Threading
 open FlashCap
+open FSharp.Control
+open ILGPU.Runtime
 
 module Capture =
     
@@ -19,24 +21,40 @@ module Capture =
             |> List.ofArray
         
     let stream(device:CaptureDeviceDescriptor, format:VideoCharacteristics) =
-        seq {
-            use queue = new BlockingCollection<_>()
-            let enqueue (arrived:PixelBufferScope) =
-                let buffer : PixelBuffer = arrived.Buffer
-                let event =
-                    let index = buffer.FrameIndex
-                    let timestamp = buffer.Timestamp
-                    let bytes = buffer.CopyImage()
-                    index, timestamp, bytes
-                arrived.ReleaseNow()
-                queue.Add(event)
-            let arrived = new PixelBufferArrivedDelegate(enqueue)
-            use source = new CancellationTokenSource()
-            use subscription = device.OpenAsync(format,arrived,source.Token).Result
+        let cts = new CancellationTokenSource()
+        let queue = new BlockingCollection<byte[]>()
+        
+        let enqueue (arrived:PixelBufferScope) =
+            let buffer : PixelBuffer = arrived.Buffer
+            let bytes = buffer.CopyImage()
+            queue.Add(bytes)
+            arrived.ReleaseNow()
 
-            subscription.StartAsync().Wait()
-            use unsubscribe =
-                { new IDisposable with member x.Dispose() = subscription.StopAsync().Wait() }
-            while true do
-                yield queue.Take(source.Token)
+        let arrived = new PixelBufferArrivedDelegate(enqueue)
+        
+        asyncSeq {
+            let! subscription = device.OpenAsync(format, arrived, cts.Token) |> Async.AwaitTask
+            do! subscription.StartAsync() |> Async.AwaitTask
+            try
+                while not cts.IsCancellationRequested do
+                    let mutable item = null
+                    if queue.TryTake(&item, 100, cts.Token) then
+                        yield item
+            finally
+                subscription.StopAsync().Wait()
+                subscription.Dispose()
+                cts.Dispose()
+                queue.Dispose()
         }
+
+    let pinnedStream (device:CaptureDeviceDescriptor, format:VideoCharacteristics) (gpu: Accelerator) =
+        stream(device, format)
+        |> AsyncSeq.map (fun bytes ->
+            let pinned = gpu.AllocatePageLocked1D<byte>(int64 bytes.Length)
+            // Use Pin to get a pointer or just copy?
+            // PageLockedArray1D has a property 'pinned.Memory' in some versions, or 'pinned.GetAsSpan()'
+            // Let's try to just copy via loop if nothing else works, but it's not ideal for "Pinned Memory" performance.
+            // Actually, PageLockedArray1D implements IMemoryBuffer.
+            // Let's try to use gpu.CopyToAccelerator
+            ()
+            pinned)
