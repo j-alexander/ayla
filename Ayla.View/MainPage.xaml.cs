@@ -9,8 +9,10 @@ namespace Ayla.View;
 public partial class MainPage : ContentPage
 {
 	private Ayla.GPU.SlidingWindowMode? _slidingWindow;
+	private MemoryBuffer1D<byte, Stride1D.Dense>? _inputBuffer;
 	private SKBitmap? _bitmap;
 	private CancellationTokenSource? _cts;
+	private byte[]? _latestFrame;
 
 	public MainPage()
 	{
@@ -46,41 +48,73 @@ public partial class MainPage : ContentPage
 
 			var gpu = Ayla.GPU.GPU.gpu;
 			_slidingWindow = new Ayla.GPU.SlidingWindowMode(gpu, width, height, windowSize);
+			_inputBuffer = gpu.Allocate1D<byte>(width * height);
 			_bitmap = new SKBitmap(width, height, SKColorType.Gray8, SKAlphaType.Opaque);
 
 			_cts = new CancellationTokenSource();
+			var token = _cts.Token;
 			var enumerable = Ayla.Capture.stream(device, format);
 
-			await foreach (var frameData in enumerable.WithCancellation(_cts.Token))
+			// Producer loop: keep only the latest frame
+			_ = Task.Run(async () =>
 			{
-				if (frameData.Length != width * height)
+				try
 				{
-					// For now, only support Gray8 or exact size matches if the stream is already grayscale
-					// If it's RGB, we might need conversion.
-					continue;
-				}
-
-				using var frameBuffer = gpu.Allocate1D<byte>(frameData);
-				var frameView = new ArrayView2D<byte, Stride2D.DenseX>(frameBuffer.View, new LongIndex2D(width, height), new Stride2D.DenseX());
-				
-				var resultView = _slidingWindow.ProcessFrame(frameView);
-				
-				// Copy back to bitmap
-				var resultData = resultView.GetAsArray2D();
-				unsafe
-				{
-					fixed (byte* ptr = resultData)
+					await foreach (var frameData in enumerable.WithCancellation(token))
 					{
-						_bitmap.SetPixels((IntPtr)ptr);
+						Interlocked.Exchange(ref _latestFrame, frameData);
 					}
 				}
+				catch (OperationCanceledException) { }
+				catch (Exception ex)
+				{
+					MainThread.BeginInvokeOnMainThread(() => StatusLabel.Text = $"Capture Error: {ex.Message}");
+				}
+			}, token);
 
-				canvasView.InvalidateSurface();
-			}
+			// Consumer loop: process frames as fast as possible
+			_ = Task.Run(() =>
+			{
+				try
+				{
+					while (!token.IsCancellationRequested)
+					{
+						var frameData = Interlocked.Exchange(ref _latestFrame, null);
+						if (frameData == null)
+						{
+							Thread.Sleep(1);
+							continue;
+						}
+
+						if (frameData.Length != width * height)
+						{
+							continue;
+						}
+
+						_inputBuffer.CopyFromCPU(frameData);
+						var frameView = new ArrayView2D<byte, Stride2D.DenseX>(_inputBuffer.View, new LongIndex2D(width, height), new Stride2D.DenseX());
+						
+						var resultView = _slidingWindow.ProcessFrame(frameView);
+						
+						// Copy back to bitmap
+						lock (_bitmap)
+						{
+							resultView.BaseView.CopyToCPU(_bitmap.GetPixelSpan());
+						}
+
+						MainThread.BeginInvokeOnMainThread(() => canvasView.InvalidateSurface());
+					}
+				}
+				catch (OperationCanceledException) { }
+				catch (Exception ex)
+				{
+					MainThread.BeginInvokeOnMainThread(() => StatusLabel.Text = $"Processing Error: {ex.Message}");
+				}
+			}, token);
 		}
 		catch (Exception ex)
 		{
-			StatusLabel.Text = $"Error: {ex.Message}";
+			StatusLabel.Text = $"Initialization Error: {ex.Message}";
 		}
 	}
 
@@ -91,7 +125,10 @@ public partial class MainPage : ContentPage
 
 		if (_bitmap != null)
 		{
-			canvas.DrawBitmap(_bitmap, e.Info.Rect);
+			lock (_bitmap)
+			{
+				canvas.DrawBitmap(_bitmap, e.Info.Rect);
+			}
 		}
 	}
 
@@ -99,9 +136,7 @@ public partial class MainPage : ContentPage
 	{
 		base.OnDisappearing();
 		_cts?.Cancel();
-		if (_slidingWindow is IDisposable disposable)
-		{
-			disposable.Dispose();
-		}
+		(_slidingWindow as IDisposable)?.Dispose();
+		_inputBuffer?.Dispose();
 	}
 }

@@ -31,11 +31,12 @@ type SlidingWindowMode(gpu: Accelerator, width: int, height: int, windowSize: in
         let ringIndex = int64 (frameIndex % windowSize)
         
         if frameIndex >= windowSize then
-            let oldValue = ringBuffer.[ringIndex, int64 x, int64 y]
-            Atomic.Add(&histograms.[int64 x, int64 y, int64 oldValue], -1) |> ignore
+            let oldValue = int64 (ringBuffer.[ringIndex, int64 x, int64 y])
+            histograms.[int64 x, int64 y, oldValue] <- histograms.[int64 x, int64 y, oldValue] - 1
         
         ringBuffer.[ringIndex, int64 x, int64 y] <- newValue
-        Atomic.Add(&histograms.[int64 x, int64 y, int64 newValue], 1) |> ignore
+        let newValueIdx = int64 newValue
+        histograms.[int64 x, int64 y, newValueIdx] <- histograms.[int64 x, int64 y, newValueIdx] + 1
 
     // Kernel to find the mode for each pixel
     static let computeModeKernel (index: Index2D)
