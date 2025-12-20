@@ -10,8 +10,8 @@ type SlidingWindowMode(gpu: Accelerator, width: int, height: int, windowSize: in
     // Ring buffer stores sampled frames: [windowSize][totalPixels]
     let ringBuffer1D = gpu.Allocate1D<byte>(int64 windowSize * totalPixels)
     // Histogram: [totalPixels][256] - stores counts of each intensity for each pixel
-    // Using byte counters is fine if windowSize <= 255
-    let histogram1D = gpu.Allocate1D<byte>(totalPixels * 256L)
+    // Using uint16 counters allows windowSize up to 65535
+    let histogram1D = gpu.Allocate1D<uint16>(totalPixels * 256L)
     let resultFrame1D = gpu.Allocate1D<byte>(totalPixels)
 
     let mutable currentFrameIndex = 0
@@ -25,7 +25,7 @@ type SlidingWindowMode(gpu: Accelerator, width: int, height: int, windowSize: in
     static let updateHistogramKernel (index: Index1D) 
                                      (newFrame: ArrayView1D<byte, Stride1D.Dense>)
                                      (ringBuffer: ArrayView1D<byte, Stride1D.Dense>)
-                                     (histogram: ArrayView1D<byte, Stride1D.Dense>)
+                                     (histogram: ArrayView1D<uint16, Stride1D.Dense>)
                                      (totalPixels: int64)
                                      (windowSize: int)
                                      (frameIndex: int) =
@@ -37,23 +37,23 @@ type SlidingWindowMode(gpu: Accelerator, width: int, height: int, windowSize: in
             // Subtract old value from histogram
             let oldVal = ringBuffer.[offset]
             let oldHistOffset = pixelIdx * 256L + int64 oldVal
-            if histogram.[oldHistOffset] > 0uy then
-                histogram.[oldHistOffset] <- histogram.[oldHistOffset] - 1uy
+            if histogram.[oldHistOffset] > 0us then
+                histogram.[oldHistOffset] <- histogram.[oldHistOffset] - 1us
             
             // Add new value to ring buffer and histogram
             let newVal = newFrame.[pixelIdx]
             ringBuffer.[offset] <- newVal
             let newHistOffset = pixelIdx * 256L + int64 newVal
-            histogram.[newHistOffset] <- histogram.[newHistOffset] + 1uy
+            histogram.[newHistOffset] <- histogram.[newHistOffset] + 1us
 
     // Kernel to find the mode for each pixel using the histogram
     static let computeModeKernel (index: Index1D)
-                                (histogram: ArrayView1D<byte, Stride1D.Dense>)
+                                (histogram: ArrayView1D<uint16, Stride1D.Dense>)
                                 (result: ArrayView1D<byte, Stride1D.Dense>)
                                 (totalPixels: int64) =
         let pixelIdx = index.X |> int64
         if pixelIdx < totalPixels then
-            let mutable maxCount = 0uy
+            let mutable maxCount = 0us
             let mutable modeValue = 0uy
             let histBase = pixelIdx * 256L
             
@@ -65,8 +65,8 @@ type SlidingWindowMode(gpu: Accelerator, width: int, height: int, windowSize: in
             
             result.[pixelIdx] <- modeValue
 
-    let updateHistogram = gpu.LoadAutoGroupedStreamKernel<Index1D, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, int64, int, int>(System.Action<Index1D, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, int64, int, int>(updateHistogramKernel))
-    let computeMode = gpu.LoadAutoGroupedStreamKernel<Index1D, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, int64>(System.Action<Index1D, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, int64>(computeModeKernel))
+    let updateHistogram = gpu.LoadAutoGroupedStreamKernel<Index1D, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<uint16, Stride1D.Dense>, int64, int, int>(System.Action<Index1D, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<uint16, Stride1D.Dense>, int64, int, int>(updateHistogramKernel))
+    let computeMode = gpu.LoadAutoGroupedStreamKernel<Index1D, ArrayView1D<uint16, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, int64>(System.Action<Index1D, ArrayView1D<uint16, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, int64>(computeModeKernel))
 
     do 
         // Zero out buffers

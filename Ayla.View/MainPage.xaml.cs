@@ -63,13 +63,19 @@ public partial class MainPage : ContentPage
 			
 			// To achieve a 60-second window at high FPS without using massive VRAM,
 			// we sample the video stream.
-			int sampleRate = (int)Math.Max(1.0, fps / 5.0); // Aim for ~5 samples per second
+			// The user has 10GB free VRAM. 4K frame is ~8.8MB.
+			// Histogram (uint16) for 4K is ~4.5GB.
+			// 10 FPS for 60s = 600 frames = ~5.3GB.
+			// Total ~9.8GB. This should fit.
+			int targetSamplingFps = 10;
+			int sampleRate = (int)Math.Max(1.0, fps / (double)targetSamplingFps); 
 			int windowSize = (int)(60.0 * fps / sampleRate);
-			// Ensure windowSize doesn't exceed 255 because GPU uses byte counters for histogram
-			if (windowSize > 255)
+			
+			// Ensure windowSize doesn't exceed 65535 because GPU uses uint16 counters
+			if (windowSize > 65535)
 			{
-				windowSize = 255;
-				sampleRate = (int)Math.Ceiling(60.0 * fps / 255.0);
+				windowSize = 65535;
+				sampleRate = (int)Math.Ceiling(60.0 * fps / 65535.0);
 			}
 
 			var gpu = Ayla.GPU.GPU.gpu;
@@ -80,6 +86,10 @@ public partial class MainPage : ContentPage
 			_inputBitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
 			_processedBitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
 			
+			// Reuse buffers to avoid allocations in the loop
+			byte[] grayData = new byte[width * height];
+			byte[] resultData = new byte[width * height];
+
 			// Fill with red/blue to see if it's being cleared/drawn
 			using (var canvas = new SKCanvas(_inputBitmap)) canvas.Clear(SKColors.Red);
 			using (var canvas = new SKCanvas(_processedBitmap)) canvas.Clear(SKColors.Blue);
@@ -122,7 +132,6 @@ public partial class MainPage : ContentPage
 						}
 
 						// Decode everything into grayscale byte array
-						byte[] grayData = new byte[width * height];
 						bool decoded = false;
 						
 						// Try SkiaSharp decoding (for JPEG/PNG etc)
@@ -146,10 +155,10 @@ public partial class MainPage : ContentPage
 									if (decodeResult == SKCodecResult.Success || decodeResult == SKCodecResult.IncompleteInput)
 									{
 										var pixels = tempBitmapRgba.Bytes;
-										for (int i = 0; i < width * height; i++)
+										Parallel.For(0, width * height, i =>
 										{
 											grayData[i] = (byte)((pixels[i * 4] + pixels[i * 4 + 1] + pixels[i * 4 + 2]) / 3);
-										}
+										});
 										decoded = true;
 									}
 								}
@@ -185,31 +194,31 @@ public partial class MainPage : ContentPage
 						{
 							if (frameData.Length == width * height * 2) // Likely YUY2
 							{
-								for (int i = 0; i < width * height; i++)
+								Parallel.For(0, width * height, i =>
 								{
 									grayData[i] = frameData[i * 2]; // Y0 U0 Y1 V0 -> Y0 Y1...
-								}
+								});
 								decoded = true;
 							}
 							else if (frameData.Length == width * height * 3) // Likely RGB24
 							{
-								for (int i = 0; i < width * height; i++)
+								Parallel.For(0, width * height, i =>
 								{
 									grayData[i] = (byte)((frameData[i * 3] + frameData[i * 3 + 1] + frameData[i * 3 + 2]) / 3);
-								}
+								});
 								decoded = true;
 							}
 							else if (frameData.Length == width * height * 4) // Likely ARGB32 or RGB32
 							{
-								for (int i = 0; i < width * height; i++)
+								Parallel.For(0, width * height, i =>
 								{
 									grayData[i] = (byte)((frameData[i * 4] + frameData[i * 4 + 1] + frameData[i * 4 + 2]) / 3);
-								}
+								});
 								decoded = true;
 							}
 							else if (frameData.Length == width * height) // Already Gray8?
 							{
-								grayData = frameData;
+								Buffer.BlockCopy(frameData, 0, grayData, 0, width * height);
 								decoded = true;
 							}
 						}
@@ -226,14 +235,17 @@ public partial class MainPage : ContentPage
 						// Copy input to its bitmap
 						lock (_inputBitmap)
 						{
-							var span = _inputBitmap.GetPixelSpan();
-							for (int i = 0; i < width * height; i++)
+							unsafe
 							{
-								byte val = grayData[i];
-								span[i * 4] = val;     // R
-								span[i * 4 + 1] = val; // G
-								span[i * 4 + 2] = val; // B
-								span[i * 4 + 3] = 255; // A
+								byte* ptr = (byte*)_inputBitmap.GetPixels().ToPointer();
+								Parallel.For(0, width * height, i =>
+								{
+									byte val = grayData[i];
+									ptr[i * 4] = val;     // R
+									ptr[i * 4 + 1] = val; // G
+									ptr[i * 4 + 2] = val; // B
+									ptr[i * 4 + 3] = 255; // A
+								});
 							}
 						}
 						
@@ -268,8 +280,6 @@ public partial class MainPage : ContentPage
 						// Copy back to processed bitmap
 						lock (_processedBitmap)
 						{
-							var span = _processedBitmap.GetPixelSpan();
-							byte[] resultData = new byte[width * height];
 							resultView.BaseView.CopyToCPU(resultData);
 
 							// Diagnostic: Check if we have any non-zero data
@@ -280,13 +290,17 @@ public partial class MainPage : ContentPage
 								Console.WriteLine($"[DEBUG_LOG] Frame {_frameCount}: Result sum = {sum}, Window Filled: {_slidingWindow.IsWindowFilled}, Index: {_slidingWindow.CurrentFrameIndex}");
 							}
 
-							for (int i = 0; i < width * height; i++)
+							unsafe
 							{
-								byte val = resultData[i];
-								span[i * 4] = val;     // R
-								span[i * 4 + 1] = val; // G
-								span[i * 4 + 2] = val; // B
-								span[i * 4 + 3] = 255; // A
+								byte* ptr = (byte*)_processedBitmap.GetPixels().ToPointer();
+								Parallel.For(0, width * height, i =>
+								{
+									byte val = resultData[i];
+									ptr[i * 4] = val;     // R
+									ptr[i * 4 + 1] = val; // G
+									ptr[i * 4 + 2] = val; // B
+									ptr[i * 4 + 3] = 255; // A
+								});
 							}
 						}
 
