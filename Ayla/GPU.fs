@@ -6,84 +6,87 @@ open ILGPU.Runtime.Cuda
 open ILGPU.Algorithms
 
 type SlidingWindowMode(gpu: Accelerator, width: int, height: int, windowSize: int) =
-    // Allocate as 1D and then view as 3D/2D to bypass F# overload resolution issues
-    let ringBuffer1D = gpu.Allocate1D<byte>(int64 windowSize * int64 width * int64 height)
-    let histograms1D = gpu.Allocate1D<int>(int64 width * int64 height * 256L)
-    let resultFrame1D = gpu.Allocate1D<byte>(int64 width * int64 height)
+    let totalPixels = int64 width * int64 height
+    // Optimized layout: [ringIndex][totalPixels] to ensure coalesced access
+    let ringBuffer1D = gpu.Allocate1D<byte>(int64 windowSize * totalPixels)
+    let resultFrame1D = gpu.Allocate1D<byte>(totalPixels)
 
-    let ringBuffer = ArrayView3D<byte, Stride3D.DenseXY>(ringBuffer1D.View, LongIndex3D(int64 windowSize, int64 width, int64 height), Stride3D.DenseXY())
-    let histograms = ArrayView3D<int, Stride3D.DenseXY>(histograms1D.View, LongIndex3D(int64 width, int64 height, 256L), Stride3D.DenseXY())
-    let resultFrame = ArrayView2D<byte, Stride2D.DenseX>(resultFrame1D.View, LongIndex2D(int64 width, int64 height), Stride2D.DenseX())
-    
     let mutable currentFrameIndex = 0
     let mutable windowFilled = false
     
-    // Kernel to update histogram: subtract old value, add new value, update ring buffer
-    static let updateHistogramKernel (index: Index2D) 
-                                    (newFrame: ArrayView2D<byte, Stride2D.DenseX>)
-                                    (ringBuffer: ArrayView3D<byte, Stride3D.DenseXY>)
-                                    (histograms: ArrayView3D<int, Stride3D.DenseXY>)
-                                    (frameIndex: int)
-                                    (windowSize: int) =
-        let x = index.X
-        let y = index.Y
-        
-        let newValue = newFrame.[x, y]
-        let ringIndex = int64 (frameIndex % windowSize)
-        
-        if frameIndex >= windowSize then
-            let oldValue = int64 (ringBuffer.[ringIndex, int64 x, int64 y])
-            histograms.[int64 x, int64 y, oldValue] <- histograms.[int64 x, int64 y, oldValue] - 1
-        
-        ringBuffer.[ringIndex, int64 x, int64 y] <- newValue
-        let newValueIdx = int64 newValue
-        histograms.[int64 x, int64 y, newValueIdx] <- histograms.[int64 x, int64 y, newValueIdx] + 1
+    let ringView = ringBuffer1D.View
+    let resultView = resultFrame1D.View
+    
+    // Kernel to update ring buffer
+    static let updateRingBufferKernel (index: Index1D) 
+                                     (newFrame: ArrayView1D<byte, Stride1D.Dense>)
+                                     (ringBuffer: ArrayView1D<byte, Stride1D.Dense>)
+                                     (totalPixels: int64)
+                                     (windowSize: int)
+                                     (frameIndex: int) =
+        let pixelIdx = index.X |> int64
+        if pixelIdx < totalPixels then
+            let newValue = newFrame.[pixelIdx]
+            let ringIndex = int64 (frameIndex % windowSize)
+            ringBuffer.[ringIndex * totalPixels + pixelIdx] <- newValue
 
-    // Kernel to find the mode for each pixel
-    static let computeModeKernel (index: Index2D)
-                                (histograms: ArrayView3D<int, Stride3D.DenseXY>)
-                                (result: ArrayView2D<byte, Stride2D.DenseX>) =
-        let x = index.X
-        let y = index.Y
-        
-        let mutable maxCount = 0
-        let mutable modeValue = 0uy
-        
-        // If no frames processed yet, we might want to just show the current frame
-        // but the histogram will have 1 for the current value anyway.
-        
-        for i in 0 .. 255 do
-            let count = histograms.[int64 x, int64 y, int64 i]
-            if count > maxCount then
-                maxCount <- count
-                modeValue <- byte i
-        
-        result.[x, y] <- modeValue
+    // Kernel to find the mode for each pixel by comparing values in the sliding window directly
+    // This avoids the massive histogram buffer and is very efficient for small window sizes.
+    static let computeModeKernel (index: Index1D)
+                                (ringBuffer: ArrayView1D<byte, Stride1D.Dense>)
+                                (result: ArrayView1D<byte, Stride1D.Dense>)
+                                (totalPixels: int64)
+                                (windowSize: int)
+                                (currentWindowSize: int) =
+        let pixelIdx = index.X |> int64
+        if pixelIdx < totalPixels then
+            let mutable maxCount = 0
+            let mutable modeValue = 0uy
+            
+            // For each value in the current window, count its occurrences
+            for i in 0 .. currentWindowSize - 1 do
+                let valI = ringBuffer.[int64 i * totalPixels + pixelIdx]
+                let mutable count = 0
+                for j in 0 .. currentWindowSize - 1 do
+                    if ringBuffer.[int64 j * totalPixels + pixelIdx] = valI then
+                        count <- count + 1
+                
+                // If this value appears more often than the current mode, update it.
+                // In case of a tie, the first one encountered (oldest in time) wins.
+                if count > maxCount then
+                    maxCount <- count
+                    modeValue <- valI
+            
+            result.[pixelIdx] <- modeValue
 
-    let updateHistogram = gpu.LoadAutoGroupedStreamKernel<Index2D, ArrayView2D<byte, Stride2D.DenseX>, ArrayView3D<byte, Stride3D.DenseXY>, ArrayView3D<int, Stride3D.DenseXY>, int, int>(System.Action<Index2D, ArrayView2D<byte, Stride2D.DenseX>, ArrayView3D<byte, Stride3D.DenseXY>, ArrayView3D<int, Stride3D.DenseXY>, int, int>(updateHistogramKernel))
-    let computeMode = gpu.LoadAutoGroupedStreamKernel<Index2D, ArrayView3D<int, Stride3D.DenseXY>, ArrayView2D<byte, Stride2D.DenseX>>(System.Action<Index2D, ArrayView3D<int, Stride3D.DenseXY>, ArrayView2D<byte, Stride2D.DenseX>>(computeModeKernel))
+    let updateRingBuffer = gpu.LoadAutoGroupedStreamKernel<Index1D, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, int64, int, int>(System.Action<Index1D, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, int64, int, int>(updateRingBufferKernel))
+    let computeMode = gpu.LoadAutoGroupedStreamKernel<Index1D, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, int64, int, int>(System.Action<Index1D, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, int64, int, int>(computeModeKernel))
 
     do 
-        // Zero out histograms to ensure a clean start
-        histograms1D.MemSetToZero()
+        // Zero out buffers
+        ringBuffer1D.MemSetToZero()
+        resultFrame1D.MemSetToZero()
 
     member _.ProcessFrame(newFrameView: ArrayView2D<byte, Stride2D.DenseX>) =
-        updateHistogram.Invoke(Index2D(int newFrameView.Extent.X, int newFrameView.Extent.Y), newFrameView, ringBuffer, histograms, currentFrameIndex, windowSize)
-        computeMode.Invoke(Index2D(int newFrameView.Extent.X, int newFrameView.Extent.Y), histograms, resultFrame)
+        let baseView = newFrameView.BaseView
+        updateRingBuffer.Invoke(int totalPixels, baseView, ringView, totalPixels, windowSize, currentFrameIndex)
+        
+        let currentWindowSize = if currentFrameIndex + 1 < windowSize then currentFrameIndex + 1 else windowSize
+        computeMode.Invoke(int totalPixels, ringView, resultView, totalPixels, windowSize, currentWindowSize)
+        
         gpu.Synchronize()
         currentFrameIndex <- currentFrameIndex + 1
         if currentFrameIndex >= windowSize then windowFilled <- true
-        resultFrame
+        ArrayView2D<byte, Stride2D.DenseX>(resultView, LongIndex2D(int64 width, int64 height), Stride2D.DenseX())
 
     member _.IsWindowFilled = windowFilled
     member _.CurrentFrameIndex = currentFrameIndex
 
-    member _.ResultView = resultFrame
+    member _.ResultView = ArrayView2D<byte, Stride2D.DenseX>(resultView, LongIndex2D(int64 width, int64 height), Stride2D.DenseX())
 
     interface System.IDisposable with
         member _.Dispose() =
             ringBuffer1D.Dispose()
-            histograms1D.Dispose()
             resultFrame1D.Dispose()
 
 module GPU =

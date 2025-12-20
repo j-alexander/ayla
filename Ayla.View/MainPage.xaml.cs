@@ -62,6 +62,8 @@ public partial class MainPage : ContentPage
 			int windowSize = 10;
 
 			var gpu = Ayla.GPU.GPU.gpu;
+			StatusLabel.Text = $"Selected: {format.Width}x{format.Height}@{format.FramesPerSecond} {format.PixelFormat} | GPU: {gpu.Name}";
+			
 			_slidingWindow = new Ayla.GPU.SlidingWindowMode(gpu, width, height, windowSize);
 			_inputBuffer = gpu.Allocate1D<byte>(width * height);
 			_inputBitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
@@ -249,6 +251,15 @@ public partial class MainPage : ContentPage
 							var span = _processedBitmap.GetPixelSpan();
 							byte[] resultData = new byte[width * height];
 							resultView.BaseView.CopyToCPU(resultData);
+
+							// Diagnostic: Check if we have any non-zero data
+							if (_frameCount % 60 == 0)
+							{
+								long sum = 0;
+								for (int i = 0; i < resultData.Length; i++) sum += resultData[i];
+								Console.WriteLine($"[DEBUG_LOG] Frame {_frameCount}: Result sum = {sum}, Window Filled: {_slidingWindow.IsWindowFilled}, Index: {_slidingWindow.CurrentFrameIndex}");
+							}
+
 							for (int i = 0; i < width * height; i++)
 							{
 								byte val = resultData[i];
