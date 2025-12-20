@@ -16,6 +16,7 @@ type SlidingWindowMode(gpu: Accelerator, width: int, height: int, windowSize: in
     let resultFrame = ArrayView2D<byte, Stride2D.DenseX>(resultFrame1D.View, LongIndex2D(int64 width, int64 height), Stride2D.DenseX())
     
     let mutable currentFrameIndex = 0
+    let mutable windowFilled = false
     
     // Kernel to update histogram: subtract old value, add new value, update ring buffer
     static let updateHistogramKernel (index: Index2D) 
@@ -48,6 +49,9 @@ type SlidingWindowMode(gpu: Accelerator, width: int, height: int, windowSize: in
         let mutable maxCount = 0
         let mutable modeValue = 0uy
         
+        // If no frames processed yet, we might want to just show the current frame
+        // but the histogram will have 1 for the current value anyway.
+        
         for i in 0 .. 255 do
             let count = histograms.[int64 x, int64 y, int64 i]
             if count > maxCount then
@@ -59,12 +63,20 @@ type SlidingWindowMode(gpu: Accelerator, width: int, height: int, windowSize: in
     let updateHistogram = gpu.LoadAutoGroupedStreamKernel<Index2D, ArrayView2D<byte, Stride2D.DenseX>, ArrayView3D<byte, Stride3D.DenseXY>, ArrayView3D<int, Stride3D.DenseXY>, int, int>(System.Action<Index2D, ArrayView2D<byte, Stride2D.DenseX>, ArrayView3D<byte, Stride3D.DenseXY>, ArrayView3D<int, Stride3D.DenseXY>, int, int>(updateHistogramKernel))
     let computeMode = gpu.LoadAutoGroupedStreamKernel<Index2D, ArrayView3D<int, Stride3D.DenseXY>, ArrayView2D<byte, Stride2D.DenseX>>(System.Action<Index2D, ArrayView3D<int, Stride3D.DenseXY>, ArrayView2D<byte, Stride2D.DenseX>>(computeModeKernel))
 
+    do 
+        // Zero out histograms to ensure a clean start
+        histograms1D.MemSetToZero()
+
     member _.ProcessFrame(newFrameView: ArrayView2D<byte, Stride2D.DenseX>) =
         updateHistogram.Invoke(Index2D(int newFrameView.Extent.X, int newFrameView.Extent.Y), newFrameView, ringBuffer, histograms, currentFrameIndex, windowSize)
         computeMode.Invoke(Index2D(int newFrameView.Extent.X, int newFrameView.Extent.Y), histograms, resultFrame)
         gpu.Synchronize()
         currentFrameIndex <- currentFrameIndex + 1
+        if currentFrameIndex >= windowSize then windowFilled <- true
         resultFrame
+
+    member _.IsWindowFilled = windowFilled
+    member _.CurrentFrameIndex = currentFrameIndex
 
     member _.ResultView = resultFrame
 

@@ -14,6 +14,9 @@ public partial class MainPage : ContentPage
 	private SKBitmap? _processedBitmap;
 	private CancellationTokenSource? _cts;
 	private byte[]? _latestFrame;
+	private int _frameCount;
+	private DateTime _lastFpsUpdate = DateTime.Now;
+	private int _lastFrameCount;
 
 	public MainPage()
 	{
@@ -34,6 +37,10 @@ public partial class MainPage : ContentPage
 
 			var device = devices.FirstOrDefault(d => d.Description == "Logitech BRIO (DirectShow)") ?? devices.Head;
 			var formats = Ayla.Capture.Devices.formats(device);
+			foreach (var f in formats)
+			{
+				Console.WriteLine($"[DEBUG_LOG] Device format: {f}");
+			}
 			if (formats.IsEmpty)
 			{
 				StatusLabel.Text = "No formats found for device.";
@@ -41,8 +48,15 @@ public partial class MainPage : ContentPage
 			}
 
 			var format = formats.Head;
-			StatusLabel.Text = $"Capturing from {device.Name} ({format.Width}x{format.Height} @ {format.FramesPerSecond} FPS)";
-
+			// Log all available formats to see if we missed something
+			foreach (var f in formats)
+			{
+				Console.WriteLine($"[DEBUG_LOG] Available Format: {f}");
+			}
+			
+			// Prefer Gray8 if available, but FlashCap often gives YUY2 or RGB
+			StatusLabel.Text = $"Selected: {format.Width}x{format.Height}@{format.FramesPerSecond} {format.PixelFormat}";
+			
 			int width = format.Width;
 			int height = format.Height;
 			int windowSize = 10;
@@ -50,8 +64,12 @@ public partial class MainPage : ContentPage
 			var gpu = Ayla.GPU.GPU.gpu;
 			_slidingWindow = new Ayla.GPU.SlidingWindowMode(gpu, width, height, windowSize);
 			_inputBuffer = gpu.Allocate1D<byte>(width * height);
-			_inputBitmap = new SKBitmap(width, height, SKColorType.Gray8, SKAlphaType.Opaque);
-			_processedBitmap = new SKBitmap(width, height, SKColorType.Gray8, SKAlphaType.Opaque);
+			_inputBitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+			_processedBitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+			
+			// Fill with red/blue to see if it's being cleared/drawn
+			using (var canvas = new SKCanvas(_inputBitmap)) canvas.Clear(SKColors.Red);
+			using (var canvas = new SKCanvas(_processedBitmap)) canvas.Clear(SKColors.Blue);
 
 			_cts = new CancellationTokenSource();
 			var token = _cts.Token;
@@ -62,6 +80,7 @@ public partial class MainPage : ContentPage
 			{
 				try
 				{
+					MainThread.BeginInvokeOnMainThread(() => StatusLabel.Text += " | Producer Starting");
 					await foreach (var frameData in enumerable.WithCancellation(token))
 					{
 						Interlocked.Exchange(ref _latestFrame, frameData);
@@ -79,6 +98,7 @@ public partial class MainPage : ContentPage
 			{
 				try
 				{
+					MainThread.BeginInvokeOnMainThread(() => StatusLabel.Text += " | Consumer Started");
 					while (!token.IsCancellationRequested)
 					{
 						var frameData = Interlocked.Exchange(ref _latestFrame, null);
@@ -88,26 +108,155 @@ public partial class MainPage : ContentPage
 							continue;
 						}
 
-						if (frameData.Length != width * height)
+						// Decode everything into grayscale byte array
+						byte[] grayData = new byte[width * height];
+						bool decoded = false;
+						
+						// Try SkiaSharp decoding (for JPEG/PNG etc)
+						try
 						{
+							using var stream = new MemoryStream(frameData);
+							using var codec = SKCodec.Create(stream, out var result);
+							if (codec != null)
+							{
+								var info = new SKImageInfo(width, height, SKColorType.Gray8);
+								using var tempBitmap = new SKBitmap(info);
+								var decodeResult = codec.GetPixels(tempBitmap.Info, tempBitmap.GetPixels());
+								
+								if (decodeResult != SKCodecResult.Success && decodeResult != SKCodecResult.IncompleteInput)
+								{
+									// Try Rgba8888 as fallback for decoding
+									var infoRgba = new SKImageInfo(width, height, SKColorType.Rgba8888);
+									using var tempBitmapRgba = new SKBitmap(infoRgba);
+									decodeResult = codec.GetPixels(tempBitmapRgba.Info, tempBitmapRgba.GetPixels());
+									
+									if (decodeResult == SKCodecResult.Success || decodeResult == SKCodecResult.IncompleteInput)
+									{
+										var pixels = tempBitmapRgba.Bytes;
+										for (int i = 0; i < width * height; i++)
+										{
+											grayData[i] = (byte)((pixels[i * 4] + pixels[i * 4 + 1] + pixels[i * 4 + 2]) / 3);
+										}
+										decoded = true;
+									}
+								}
+								else
+								{
+									var pixels = tempBitmap.Bytes;
+									int toCopy = Math.Min(pixels.Length, grayData.Length);
+									Buffer.BlockCopy(pixels, 0, grayData, 0, toCopy);
+									decoded = true;
+								}
+
+								if (!decoded)
+								{
+									string msg = $"SKCodec.GetPixels failed: {decodeResult}";
+									Console.WriteLine($"[DEBUG_LOG] {msg}");
+									MainThread.BeginInvokeOnMainThread(() => StatusLabel.Text = msg);
+								}
+							}
+							else
+							{
+								string msg = $"SKCodec.Create failed: {result} for {frameData.Length} bytes";
+								Console.WriteLine($"[DEBUG_LOG] {msg}");
+								MainThread.BeginInvokeOnMainThread(() => StatusLabel.Text = msg);
+							}
+						}
+						catch (Exception ex)
+						{
+							Console.WriteLine($"[DEBUG_LOG] SKCodec Exception: {ex.Message}");
+						}
+
+						// Fallback to manual decoding for common raw formats
+						if (!decoded)
+						{
+							if (frameData.Length == width * height * 2) // Likely YUY2
+							{
+								for (int i = 0; i < width * height; i++)
+								{
+									grayData[i] = frameData[i * 2]; // Y0 U0 Y1 V0 -> Y0 Y1...
+								}
+								decoded = true;
+							}
+							else if (frameData.Length == width * height * 3) // Likely RGB24
+							{
+								for (int i = 0; i < width * height; i++)
+								{
+									grayData[i] = (byte)((frameData[i * 3] + frameData[i * 3 + 1] + frameData[i * 3 + 2]) / 3);
+								}
+								decoded = true;
+							}
+							else if (frameData.Length == width * height * 4) // Likely ARGB32 or RGB32
+							{
+								for (int i = 0; i < width * height; i++)
+								{
+									grayData[i] = (byte)((frameData[i * 4] + frameData[i * 4 + 1] + frameData[i * 4 + 2]) / 3);
+								}
+								decoded = true;
+							}
+							else if (frameData.Length == width * height) // Already Gray8?
+							{
+								grayData = frameData;
+								decoded = true;
+							}
+						}
+
+						if (!decoded)
+						{
+							MainThread.BeginInvokeOnMainThread(() => StatusLabel.Text = $"Unknown Format: {frameData.Length} bytes for {width}x{height}");
 							continue;
 						}
 
-						_inputBuffer.CopyFromCPU(frameData);
+						_inputBuffer.CopyFromCPU(grayData);
 						var frameView = new ArrayView2D<byte, Stride2D.DenseX>(_inputBuffer.View, new LongIndex2D(width, height), new Stride2D.DenseX());
 
 						// Copy input to its bitmap
 						lock (_inputBitmap)
 						{
-							frameView.BaseView.CopyToCPU(_inputBitmap.GetPixelSpan());
+							var span = _inputBitmap.GetPixelSpan();
+							for (int i = 0; i < width * height; i++)
+							{
+								byte val = grayData[i];
+								span[i * 4] = val;     // R
+								span[i * 4 + 1] = val; // G
+								span[i * 4 + 2] = val; // B
+								span[i * 4 + 3] = 255; // A
+							}
 						}
 						
 						var resultView = _slidingWindow.ProcessFrame(frameView);
 						
+						_frameCount++;
+						var now = DateTime.Now;
+						var elapsed = now - _lastFpsUpdate;
+						if (elapsed.TotalSeconds >= 1.0)
+						{
+							double fps = (_frameCount - _lastFrameCount) / elapsed.TotalSeconds;
+							_lastFpsUpdate = now;
+							_lastFrameCount = _frameCount;
+							bool isFilled = _slidingWindow.IsWindowFilled;
+							int currentIdx = _slidingWindow.CurrentFrameIndex;
+							MainThread.BeginInvokeOnMainThread(() =>
+							{
+								string windowStatus = isFilled ? "Full" : $"Filling ({currentIdx}/{windowSize})";
+								StatusLabel.Text = $"Capturing from {device.Name} ({width}x{height} @ {fps:F1} FPS) - Window: {windowStatus} - Total Frames: {_frameCount}";
+							});
+						}
+
 						// Copy back to processed bitmap
 						lock (_processedBitmap)
 						{
-							resultView.BaseView.CopyToCPU(_processedBitmap.GetPixelSpan());
+							var span = _processedBitmap.GetPixelSpan();
+							byte[] resultData = new byte[width * height];
+							resultView.BaseView.CopyToCPU(resultData);
+							for (int i = 0; i < width * height; i++)
+							{
+								byte val = resultData[i];
+								span[i * 4] = val;     // R
+								span[i * 4 + 1] = val; // G
+								span[i * 4 + 2] = val; // B
+								span[i * 4 + 3] = 255; // A
+							}
 						}
 
 						MainThread.BeginInvokeOnMainThread(() =>
