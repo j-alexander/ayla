@@ -18,18 +18,19 @@ type FrameProcessor(gpu: Accelerator, width: int, height: int) =
     let accL7 = new AccumulatorMode(gpu, width, height)
     let accL8 = new AccumulatorMode(gpu, width, height)
     let accL9 = new AccumulatorMode(gpu, width, height)
+    let accL10 = new AccumulatorMode(gpu, width, height)
 
     let sw16f = new SlidingWindowMode(gpu, width, height, 16)
-    let sw32f = new SlidingWindowMode(gpu, width, height, 32)
-    let sw64f = new SlidingWindowMode(gpu, width, height, 32)
-    let sw128f = new SlidingWindowMode(gpu, width, height, 32)
-    let sw256f = new SlidingWindowMode(gpu, width, height, 32)
-    let sw512f = new SlidingWindowMode(gpu, width, height, 32)
-    let sw1024f = new SlidingWindowMode(gpu, width, height, 32)
-    let sw2048f = new SlidingWindowMode(gpu, width, height, 32)
-    let sw4096f = new SlidingWindowMode(gpu, width, height, 32)
-    let sw8192f = new SlidingWindowMode(gpu, width, height, 32)
-    let sw16384f = new SlidingWindowMode(gpu, width, height, 32)
+    let sw32f = new SlidingWindowMode(gpu, width, height, 16)
+    let sw64f = new SlidingWindowMode(gpu, width, height, 16)
+    let sw128f = new SlidingWindowMode(gpu, width, height, 16)
+    let sw256f = new SlidingWindowMode(gpu, width, height, 16)
+    let sw512f = new SlidingWindowMode(gpu, width, height, 16)
+    let sw1024f = new SlidingWindowMode(gpu, width, height, 16)
+    let sw2048f = new SlidingWindowMode(gpu, width, height, 16)
+    let sw4096f = new SlidingWindowMode(gpu, width, height, 16)
+    let sw8192f = new SlidingWindowMode(gpu, width, height, 16)
+    let sw16384f = new SlidingWindowMode(gpu, width, height, 16)
 
     let inputBuffer = gpu.Allocate1D<byte>(totalPixels)
     let res16f = gpu.Allocate1D<byte>(totalPixels)
@@ -48,74 +49,79 @@ type FrameProcessor(gpu: Accelerator, width: int, height: int) =
         inputBuffer.CopyFromCPU(grayData)
         
         sw16f.ProcessFrame(inputBuffer.View)
-        sw32f.ProcessFrame(inputBuffer.View)
         
         accL1.AddFrame(inputBuffer.View)
         if accL1.FramesCount >= 2 then
             let L1 = accL1.ComputeMode()
-            sw64f.ProcessFrame(L1.BaseView)
+            sw32f.ProcessFrame(L1.BaseView)
             accL2.AddFrame(L1.BaseView)
             accL1.Reset()
 
             if accL2.FramesCount >= 2 then
                 let L2 = accL2.ComputeMode()
-                sw128f.ProcessFrame(L2.BaseView)
+                sw64f.ProcessFrame(L2.BaseView)
                 accL3.AddFrame(L2.BaseView)
                 accL2.Reset()
 
                 if accL3.FramesCount >= 2 then
                     let L3 = accL3.ComputeMode()
-                    sw256f.ProcessFrame(L3.BaseView)
+                    sw128f.ProcessFrame(L3.BaseView)
                     accL4.AddFrame(L3.BaseView)
                     accL3.Reset()
 
                     if accL4.FramesCount >= 2 then
                         let L4 = accL4.ComputeMode()
-                        sw512f.ProcessFrame(L4.BaseView)
+                        sw256f.ProcessFrame(L4.BaseView)
                         accL5.AddFrame(L4.BaseView)
                         accL4.Reset()
 
                         if accL5.FramesCount >= 2 then
                             let L5 = accL5.ComputeMode()
-                            sw1024f.ProcessFrame(L5.BaseView)
+                            sw512f.ProcessFrame(L5.BaseView)
                             accL6.AddFrame(L5.BaseView)
                             accL5.Reset()
 
                             if accL6.FramesCount >= 2 then
                                 let L6 = accL6.ComputeMode()
-                                sw2048f.ProcessFrame(L6.BaseView)
+                                sw1024f.ProcessFrame(L6.BaseView)
                                 accL7.AddFrame(L6.BaseView)
                                 accL6.Reset()
 
                                 if accL7.FramesCount >= 2 then
                                     let L7 = accL7.ComputeMode()
-                                    sw4096f.ProcessFrame(L7.BaseView)
+                                    sw2048f.ProcessFrame(L7.BaseView)
                                     accL8.AddFrame(L7.BaseView)
                                     accL7.Reset()
 
                                     if accL8.FramesCount >= 2 then
                                         let L8 = accL8.ComputeMode()
-                                        sw8192f.ProcessFrame(L8.BaseView)
+                                        sw4096f.ProcessFrame(L8.BaseView)
                                         accL9.AddFrame(L8.BaseView)
                                         accL8.Reset()
 
                                         if accL9.FramesCount >= 2 then
                                             let L9 = accL9.ComputeMode()
-                                            sw16384f.ProcessFrame(L9.BaseView)
+                                            sw8192f.ProcessFrame(L9.BaseView)
+                                            accL10.AddFrame(L9.BaseView)
                                             accL9.Reset()
+
+                                            if accL10.FramesCount >= 2 then
+                                                let L10 = accL10.ComputeMode()
+                                                sw16384f.ProcessFrame(L10.BaseView)
+                                                accL10.Reset()
 
     member _.UpdateResults() =
         sw16f.ComputeMode(16, res16f.View)
-        sw32f.ComputeMode(32, res32f.View)
-        sw64f.ComputeMode(32, res64f.View)
-        sw128f.ComputeMode(32, res128f.View)
-        sw256f.ComputeMode(32, res256f.View)
-        sw512f.ComputeMode(32, res512f.View)
-        sw1024f.ComputeMode(32, res1024f.View)
-        sw2048f.ComputeMode(32, res2048f.View)
-        sw4096f.ComputeMode(32, res4096f.View)
-        sw8192f.ComputeMode(32, res8192f.View)
-        sw16384f.ComputeMode(32, res16384f.View)
+        sw32f.ComputeMode(16, res32f.View)
+        sw64f.ComputeMode(16, res64f.View)
+        sw128f.ComputeMode(16, res128f.View)
+        sw256f.ComputeMode(16, res256f.View)
+        sw512f.ComputeMode(16, res512f.View)
+        sw1024f.ComputeMode(16, res1024f.View)
+        sw2048f.ComputeMode(16, res2048f.View)
+        sw4096f.ComputeMode(16, res4096f.View)
+        sw8192f.ComputeMode(16, res8192f.View)
+        sw16384f.ComputeMode(16, res16384f.View)
 
     member _.GetResult16f(data: byte[]) = res16f.CopyToCPU(data)
     member _.GetResult32f(data: byte[]) = res32f.CopyToCPU(data)
@@ -139,6 +145,7 @@ type FrameProcessor(gpu: Accelerator, width: int, height: int) =
         (accL7 :> IDisposable).Dispose()
         (accL8 :> IDisposable).Dispose()
         (accL9 :> IDisposable).Dispose()
+        (accL10 :> IDisposable).Dispose()
         (sw16f :> IDisposable).Dispose()
         (sw32f :> IDisposable).Dispose()
         (sw64f :> IDisposable).Dispose()
