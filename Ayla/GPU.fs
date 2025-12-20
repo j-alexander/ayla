@@ -102,63 +102,76 @@ type SlidingWindowMode(gpu: Accelerator, width: int, height: int, maxWindowSize:
 
 type AccumulatorMode(gpu: Accelerator, width: int, height: int) =
     let totalPixels = int64 width * int64 height
-    let histogram1D = gpu.Allocate1D<byte>(totalPixels * 256L)
+    let maxFrames = 16
+    let buffer1D = gpu.Allocate1D<byte>(int64 maxFrames * totalPixels)
     let resultFrame1D = gpu.Allocate1D<byte>(totalPixels)
 
     let mutable framesCount = 0
     
-    let histogramView = histogram1D.View
+    let bufferView = buffer1D.View
     let resultView = resultFrame1D.View
     
-    static let addFrameKernel (index: Index1D) 
+    static let addFrameKernel (index: Index1D)
                               (newFrame: ArrayView1D<byte, Stride1D.Dense>)
-                              (histogram: ArrayView1D<byte, Stride1D.Dense>)
-                              (totalPixels: int64) =
+                              (buffer: ArrayView1D<byte, Stride1D.Dense>)
+                              (totalPixels: int64)
+                              (frameCount: int) =
         let pixelIdx = index.X |> int64
         if pixelIdx < totalPixels then
-            let newVal = newFrame.[pixelIdx]
-            let newHistOffset = pixelIdx * 256L + int64 newVal
-            histogram.[newHistOffset] <- histogram.[newHistOffset] + 1uy
+            let offset = int64 frameCount * totalPixels + pixelIdx
+            buffer.[offset] <- newFrame.[pixelIdx]
 
     static let computeModeKernel (index: Index1D)
-                                (histogram: ArrayView1D<byte, Stride1D.Dense>)
+                                (buffer: ArrayView1D<byte, Stride1D.Dense>)
                                 (result: ArrayView1D<byte, Stride1D.Dense>)
-                                (totalPixels: int64) =
+                                (totalPixels: int64)
+                                (count: int) =
         let pixelIdx = index.X |> int64
         if pixelIdx < totalPixels then
-            let mutable maxCount = 0uy
-            let mutable modeValue = 0uy
-            let histBase = pixelIdx * 256L
-            
-            for i in 0 .. 255 do
-                let count = histogram.[histBase + int64 i]
-                if count > maxCount then
-                    maxCount <- count
-                    modeValue <- byte i
-            
-            result.[pixelIdx] <- modeValue
+            if count = 0 then
+                result.[pixelIdx] <- 0uy
+            else
+                let mutable maxCount = 0
+                let mutable modeValue = 0uy
+                
+                for i in 0 .. count - 1 do
+                    let valI = buffer.[int64 i * totalPixels + pixelIdx]
+                    
+                    let mutable currentCount = 1
+                    for j in i + 1 .. count - 1 do
+                        if buffer.[int64 j * totalPixels + pixelIdx] = valI then
+                            currentCount <- currentCount + 1
+                    
+                    if currentCount > maxCount then
+                        maxCount <- currentCount
+                        modeValue <- valI
+                    elif currentCount = maxCount && valI < modeValue then
+                        modeValue <- valI
+                
+                result.[pixelIdx] <- modeValue
 
-    let addFrame = gpu.LoadAutoGroupedStreamKernel<Index1D, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, int64>(System.Action<Index1D, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, int64>(addFrameKernel))
-    let computeMode = gpu.LoadAutoGroupedStreamKernel<Index1D, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, int64>(System.Action<Index1D, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, int64>(computeModeKernel))
+    let addFrame = gpu.LoadAutoGroupedStreamKernel<Index1D, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, int64, int>(System.Action<Index1D, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, int64, int>(addFrameKernel))
+    let computeMode = gpu.LoadAutoGroupedStreamKernel<Index1D, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, int64, int>(System.Action<Index1D, ArrayView1D<byte, Stride1D.Dense>, ArrayView1D<byte, Stride1D.Dense>, int64, int>(computeModeKernel))
 
     do 
-        histogram1D.MemSetToZero()
+        buffer1D.MemSetToZero()
         resultFrame1D.MemSetToZero()
 
     member _.AddFrame(newFrameView: ArrayView1D<byte, Stride1D.Dense>) =
-        addFrame.Invoke(int totalPixels, newFrameView, histogramView, totalPixels)
-        framesCount <- framesCount + 1
+        if framesCount < maxFrames then
+            addFrame.Invoke(int totalPixels, newFrameView, bufferView, totalPixels, framesCount)
+            framesCount <- framesCount + 1
 
     member _.ComputeMode() =
-        computeMode.Invoke(int totalPixels, histogramView, resultView, totalPixels)
+        computeMode.Invoke(int totalPixels, bufferView, resultView, totalPixels, framesCount)
         gpu.Synchronize()
         ArrayView2D<byte, Stride2D.DenseX>(resultView, LongIndex2D(int64 width, int64 height), Stride2D.DenseX())
 
     member _.Reset() =
-        histogram1D.MemSetToZero()
         framesCount <- 0
 
     member _.FramesCount = framesCount
+    member _.MaxFrames = maxFrames
     member _.ResultView = ArrayView2D<byte, Stride2D.DenseX>(resultView, LongIndex2D(int64 width, int64 height), Stride2D.DenseX())
 
     member _.CopyResultTo(target: ArrayView1D<byte, Stride1D.Dense>) =
@@ -166,7 +179,7 @@ type AccumulatorMode(gpu: Accelerator, width: int, height: int) =
 
     interface System.IDisposable with
         member _.Dispose() =
-            histogram1D.Dispose()
+            buffer1D.Dispose()
             resultFrame1D.Dispose()
 
 module GPU =
