@@ -8,12 +8,12 @@ namespace Ayla.View;
 
 public partial class MainPage : ContentPage
 {
-	private Ayla.GPU.AccumulatorMode? _mode05s;
-	private Ayla.GPU.SlidingWindowMode? _window05s;
-	private Ayla.GPU.AccumulatorMode? _mode5s_agg;
-	private Ayla.GPU.SlidingWindowMode? _window5s;
-	private Ayla.GPU.AccumulatorMode? _mode30s_agg;
-	private Ayla.GPU.SlidingWindowMode? _window30s;
+	private Ayla.GPU.AccumulatorMode? _mode02s;
+	private Ayla.GPU.SlidingWindowMode? _window02s;
+	private Ayla.GPU.AccumulatorMode? _mode2s_agg;
+	private Ayla.GPU.SlidingWindowMode? _window2s;
+	private Ayla.GPU.AccumulatorMode? _mode12s_agg;
+	private Ayla.GPU.SlidingWindowMode? _window12s;
 	
 	private MemoryBuffer1D<byte, Stride1D.Dense>? _inputBuffer;
 	private MemoryBuffer1D<byte, Stride1D.Dense>? _res3s;
@@ -73,12 +73,12 @@ public partial class MainPage : ContentPage
 			var gpu = Ayla.GPU.GPU.gpu;
 			StatusLabel.Text = $"Selected: {format.Width}x{format.Height}@{format.FramesPerSecond} {format.PixelFormat} | GPU: {gpu.Name}";
 			
-			_mode05s = new Ayla.GPU.AccumulatorMode(gpu, width, height);
-			_window05s = new Ayla.GPU.SlidingWindowMode(gpu, width, height, 20); // up to 10s (20 samples)
-			_mode5s_agg = new Ayla.GPU.AccumulatorMode(gpu, width, height);
-			_window5s = new Ayla.GPU.SlidingWindowMode(gpu, width, height, 12); // up to 60s (12 samples)
-			_mode30s_agg = new Ayla.GPU.AccumulatorMode(gpu, width, height);
-			_window30s = new Ayla.GPU.SlidingWindowMode(gpu, width, height, 12); // up to 360s (12 samples)
+			_mode02s = new Ayla.GPU.AccumulatorMode(gpu, width, height);
+			_window02s = new Ayla.GPU.SlidingWindowMode(gpu, width, height, 50); // up to 10s (50 samples @ 0.2s)
+			_mode2s_agg = new Ayla.GPU.AccumulatorMode(gpu, width, height);
+			_window2s = new Ayla.GPU.SlidingWindowMode(gpu, width, height, 30); // up to 60s (30 samples @ 2s)
+			_mode12s_agg = new Ayla.GPU.AccumulatorMode(gpu, width, height);
+			_window12s = new Ayla.GPU.SlidingWindowMode(gpu, width, height, 30); // up to 360s (30 samples @ 12s)
 
 			_inputBuffer = gpu.Allocate1D<byte>(width * height);
 			_res3s = gpu.Allocate1D<byte>(width * height);
@@ -176,49 +176,49 @@ public partial class MainPage : ContentPage
 							}
 						}
 
-						// Add to 0.5s accumulator
-						_mode05s.AddFrame(_inputBuffer.View);
+						// Add to 0.2s accumulator
+						_mode02s.AddFrame(_inputBuffer.View);
 						fpsCounter++;
 
 						var now = DateTime.Now;
-						if ((now - lastSecond).TotalSeconds >= 0.5)
+						if ((now - lastSecond).TotalSeconds >= 0.2)
 						{
-							var mode05sView = _mode05s.ComputeMode();
-							_window05s.ProcessFrame(mode05sView.BaseView);
-							_mode5s_agg.AddFrame(mode05sView.BaseView);
+							var mode02sView = _mode02s.ComputeMode();
+							_window02s.ProcessFrame(mode02sView.BaseView);
+							_mode2s_agg.AddFrame(mode02sView.BaseView);
 							
-							if (_mode5s_agg.FramesCount >= 10)
+							if (_mode2s_agg.FramesCount >= 10)
 							{
-								var mode5sAggView = _mode5s_agg.ComputeMode();
-								_window5s.ProcessFrame(mode5sAggView.BaseView);
-								_mode30s_agg.AddFrame(mode5sAggView.BaseView);
-								_mode5s_agg.Reset();
+								var mode2sAggView = _mode2s_agg.ComputeMode();
+								_window2s.ProcessFrame(mode2sAggView.BaseView);
+								_mode12s_agg.AddFrame(mode2sAggView.BaseView);
+								_mode2s_agg.Reset();
 
-								if (_mode30s_agg.FramesCount >= 6)
+								if (_mode12s_agg.FramesCount >= 6)
 								{
-									var mode30sAggView = _mode30s_agg.ComputeMode();
-									_window30s.ProcessFrame(mode30sAggView.BaseView);
-									_mode30s_agg.Reset();
+									var mode12sAggView = _mode12s_agg.ComputeMode();
+									_window12s.ProcessFrame(mode12sAggView.BaseView);
+									_mode12s_agg.Reset();
 
-									_window30s.ComputeMode(6, _res180s.View);
-									_window30s.ComputeMode(12, _res360s.View);
+									_window12s.ComputeMode(15, _res180s.View);
+									_window12s.ComputeMode(30, _res360s.View);
 
 									UpdateBitmap(_bitmap180s, new ILGPU.Runtime.ArrayView2D<byte, ILGPU.Stride2D.DenseX>(_res180s.View, new LongIndex2D(width, height), new ILGPU.Stride2D.DenseX()), resultData);
 									UpdateBitmap(_bitmap360s, new ILGPU.Runtime.ArrayView2D<byte, ILGPU.Stride2D.DenseX>(_res360s.View, new LongIndex2D(width, height), new ILGPU.Stride2D.DenseX()), resultData);
 								}
 								
-								_window5s.ComputeMode(6, _res30s.View);
-								_window5s.ComputeMode(12, _res60s.View);
+								_window2s.ComputeMode(15, _res30s.View);
+								_window2s.ComputeMode(30, _res60s.View);
 
 								UpdateBitmap(_bitmap30s, new ILGPU.Runtime.ArrayView2D<byte, ILGPU.Stride2D.DenseX>(_res30s.View, new LongIndex2D(width, height), new ILGPU.Stride2D.DenseX()), resultData);
 								UpdateBitmap(_bitmap60s, new ILGPU.Runtime.ArrayView2D<byte, ILGPU.Stride2D.DenseX>(_res60s.View, new LongIndex2D(width, height), new ILGPU.Stride2D.DenseX()), resultData);
 							}
 
-							_mode05s.Reset();
+							_mode02s.Reset();
 							
-							_window05s.ComputeMode(6, _res3s.View);
-							_window05s.ComputeMode(10, _res5s.View);
-							_window05s.ComputeMode(20, _res10s.View);
+							_window02s.ComputeMode(15, _res3s.View);
+							_window02s.ComputeMode(25, _res5s.View);
+							_window02s.ComputeMode(50, _res10s.View);
 
 							// Update bitmaps
 							UpdateBitmap(_bitmap3s, new ILGPU.Runtime.ArrayView2D<byte, ILGPU.Stride2D.DenseX>(_res3s.View, new LongIndex2D(width, height), new ILGPU.Stride2D.DenseX()), resultData);
@@ -227,7 +227,7 @@ public partial class MainPage : ContentPage
 
 							double currentFps = fpsCounter / (now - lastSecond).TotalSeconds;
 							MainThread.BeginInvokeOnMainThread(() => {
-								StatusLabel.Text = $"FPS: {currentFps:F1} | 3s: {(_window05s.IsWindowFilled(6) ? "Ready" : "Filling")} | 5s: {(_window05s.IsWindowFilled(10) ? "Ready" : "Filling")} | 10s: {(_window05s.IsWindowFilled(20) ? "Ready" : "Filling")} | 30s: {(_window5s.IsWindowFilled(6) ? "Ready" : "Filling")} | 60s: {(_window5s.IsWindowFilled(12) ? "Ready" : "Filling")} | 180s: {(_window30s.IsWindowFilled(6) ? "Ready" : "Filling")} | 360s: {(_window30s.IsWindowFilled(12) ? "Ready" : "Filling")}";
+								StatusLabel.Text = $"FPS: {currentFps:F1} | 3s: {(_window02s.IsWindowFilled(15) ? "Ready" : "Filling")} | 5s: {(_window02s.IsWindowFilled(25) ? "Ready" : "Filling")} | 10s: {(_window02s.IsWindowFilled(50) ? "Ready" : "Filling")} | 30s: {(_window2s.IsWindowFilled(15) ? "Ready" : "Filling")} | 60s: {(_window2s.IsWindowFilled(30) ? "Ready" : "Filling")} | 180s: {(_window12s.IsWindowFilled(15) ? "Ready" : "Filling")} | 360s: {(_window12s.IsWindowFilled(30) ? "Ready" : "Filling")}";
 							});
 
 							lastSecond = now;
@@ -316,12 +316,12 @@ public partial class MainPage : ContentPage
 	{
 		base.OnDisappearing();
 		_cts?.Cancel();
-		(_mode05s as IDisposable)?.Dispose();
-		(_window05s as IDisposable)?.Dispose();
-		(_mode5s_agg as IDisposable)?.Dispose();
-		(_window5s as IDisposable)?.Dispose();
-		(_mode30s_agg as IDisposable)?.Dispose();
-		(_window30s as IDisposable)?.Dispose();
+		(_mode02s as IDisposable)?.Dispose();
+		(_window02s as IDisposable)?.Dispose();
+		(_mode2s_agg as IDisposable)?.Dispose();
+		(_window2s as IDisposable)?.Dispose();
+		(_mode12s_agg as IDisposable)?.Dispose();
+		(_window12s as IDisposable)?.Dispose();
 		_inputBuffer?.Dispose();
 		_res3s?.Dispose();
 		_res5s?.Dispose();
