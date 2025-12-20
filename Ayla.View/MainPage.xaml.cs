@@ -18,6 +18,10 @@ public partial class MainPage : ContentPage
 	private SKBitmap? _bitmap256f;
 	private SKBitmap? _bitmap512f;
 	private SKBitmap? _bitmap1024f;
+	private SKBitmap? _bitmap2048f;
+	private SKBitmap? _bitmap4096f;
+	private SKBitmap? _bitmap8192f;
+	private SKBitmap? _bitmap16384f;
 	
 	private CancellationTokenSource? _cts;
 	private byte[]? _latestFrame;
@@ -69,6 +73,10 @@ public partial class MainPage : ContentPage
 			_bitmap256f = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
 			_bitmap512f = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
 			_bitmap1024f = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+			_bitmap2048f = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+			_bitmap4096f = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+			_bitmap8192f = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+			_bitmap16384f = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
 			
 			byte[] grayData = new byte[width * height];
 			byte[] resultData = new byte[width * height];
@@ -166,6 +174,10 @@ public partial class MainPage : ContentPage
 							UpdateBitmapFromProcessor(_bitmap256f!, _processor.GetResult256f, resultData);
 							UpdateBitmapFromProcessor(_bitmap512f!, _processor.GetResult512f, resultData);
 							UpdateBitmapFromProcessor(_bitmap1024f!, _processor.GetResult1024f, resultData);
+							UpdateBitmapFromProcessor(_bitmap2048f!, _processor.GetResult2048f, resultData);
+							UpdateBitmapFromProcessor(_bitmap4096f!, _processor.GetResult4096f, resultData);
+							UpdateBitmapFromProcessor(_bitmap8192f!, _processor.GetResult8192f, resultData);
+							UpdateBitmapFromProcessor(_bitmap16384f!, _processor.GetResult16384f, resultData);
 
 							double currentFps = fpsCounter / (now - lastSecond).TotalSeconds;
 							MainThread.BeginInvokeOnMainThread(() => {
@@ -186,6 +198,10 @@ public partial class MainPage : ContentPage
 							mode256fCanvasView.InvalidateSurface();
 							mode512fCanvasView.InvalidateSurface();
 							mode1024fCanvasView.InvalidateSurface();
+							mode2048fCanvasView.InvalidateSurface();
+							mode4096fCanvasView.InvalidateSurface();
+							mode8192fCanvasView.InvalidateSurface();
+							mode16384fCanvasView.InvalidateSurface();
 						});
 					}
 				}
@@ -227,6 +243,10 @@ public partial class MainPage : ContentPage
 	private void OnPaint256fSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap256f, "256 Frames (~8s)");
 	private void OnPaint512fSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap512f, "512 Frames (~16s)");
 	private void OnPaint1024fSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap1024f, "1024 Frames (~30s)");
+	private void OnPaint2048fSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap2048f, "2048 Frames (~1m)");
+	private void OnPaint4096fSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap4096f, "4096 Frames (~2m)");
+	private void OnPaint8192fSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap8192f, "8192 Frames (~4m)");
+	private void OnPaint16384fSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap16384f, "16384 Frames (~9m)");
 
 	private void DrawBitmap(SKCanvas canvas, SKImageInfo info, SKBitmap? bitmap, string label)
 	{
