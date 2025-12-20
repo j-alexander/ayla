@@ -59,7 +59,18 @@ public partial class MainPage : ContentPage
 			
 			int width = format.Width;
 			int height = format.Height;
-			int windowSize = 10;
+			double fps = format.FramesPerSecond;
+			
+			// To achieve a 60-second window at high FPS without using massive VRAM,
+			// we sample the video stream.
+			int sampleRate = (int)Math.Max(1.0, fps / 5.0); // Aim for ~5 samples per second
+			int windowSize = (int)(60.0 * fps / sampleRate);
+			// Ensure windowSize doesn't exceed 255 because GPU uses byte counters for histogram
+			if (windowSize > 255)
+			{
+				windowSize = 255;
+				sampleRate = (int)Math.Ceiling(60.0 * fps / 255.0);
+			}
 
 			var gpu = Ayla.GPU.GPU.gpu;
 			StatusLabel.Text = $"Selected: {format.Width}x{format.Height}@{format.FramesPerSecond} {format.PixelFormat} | GPU: {gpu.Name}";
@@ -226,14 +237,23 @@ public partial class MainPage : ContentPage
 							}
 						}
 						
-						var resultView = _slidingWindow.ProcessFrame(frameView);
+						// Only update the sliding window at the sampling rate
+						ILGPU.Runtime.ArrayView2D<byte, ILGPU.Stride2D.DenseX> resultView;
+						if (_frameCount % sampleRate == 0)
+						{
+							resultView = _slidingWindow.ProcessFrame(frameView);
+						}
+						else
+						{
+							resultView = _slidingWindow.ResultView;
+						}
 						
 						_frameCount++;
 						var now = DateTime.Now;
 						var elapsed = now - _lastFpsUpdate;
 						if (elapsed.TotalSeconds >= 1.0)
 						{
-							double fps = (_frameCount - _lastFrameCount) / elapsed.TotalSeconds;
+							double currentFps = (_frameCount - _lastFrameCount) / elapsed.TotalSeconds;
 							_lastFpsUpdate = now;
 							_lastFrameCount = _frameCount;
 							bool isFilled = _slidingWindow.IsWindowFilled;
@@ -241,7 +261,7 @@ public partial class MainPage : ContentPage
 							MainThread.BeginInvokeOnMainThread(() =>
 							{
 								string windowStatus = isFilled ? "Full" : $"Filling ({currentIdx}/{windowSize})";
-								StatusLabel.Text = $"Capturing from {device.Name} ({width}x{height} @ {fps:F1} FPS) - Window: {windowStatus} - Total Frames: {_frameCount}";
+								StatusLabel.Text = $"Capturing from {device.Name} ({width}x{height} @ {currentFps:F1} FPS) - Window: {windowStatus} (60s @ 1/{sampleRate}) - Total Frames: {_frameCount}";
 							});
 						}
 
