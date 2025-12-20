@@ -26,8 +26,9 @@ type CaptureTest() =
         for i, frameData in List.indexed frames do
             use frameBuffer = gpu.Allocate1D<byte>(int64 (width * height))
             frameBuffer.CopyFromCPU(frameData)
-            let result = slidingWindow.ProcessFrame(frameBuffer.View)
+            slidingWindow.ProcessFrame(frameBuffer.View)
             
+            let result = slidingWindow.ResultView
             // Just verify result view is not null and has correct size
             Assert.AreEqual(int64 width, result.Extent.X)
             Assert.AreEqual(int64 height, result.Extent.Y)

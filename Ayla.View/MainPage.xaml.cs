@@ -9,15 +9,27 @@ namespace Ayla.View;
 public partial class MainPage : ContentPage
 {
 	private Ayla.GPU.AccumulatorMode? _mode1s;
-	private Ayla.GPU.SlidingWindowMode? _mode10s;
-	private Ayla.GPU.SlidingWindowMode? _mode60s;
-	private Ayla.GPU.SlidingWindowMode? _mode180s;
+	private Ayla.GPU.SlidingWindowMode? _window1s;
+	private Ayla.GPU.AccumulatorMode? _mode10s_agg;
+	private Ayla.GPU.SlidingWindowMode? _window10s;
 	
 	private MemoryBuffer1D<byte, Stride1D.Dense>? _inputBuffer;
+	private MemoryBuffer1D<byte, Stride1D.Dense>? _res3s;
+	private MemoryBuffer1D<byte, Stride1D.Dense>? _res5s;
+	private MemoryBuffer1D<byte, Stride1D.Dense>? _res10s;
+	private MemoryBuffer1D<byte, Stride1D.Dense>? _res30s;
+	private MemoryBuffer1D<byte, Stride1D.Dense>? _res60s;
+	private MemoryBuffer1D<byte, Stride1D.Dense>? _res180s;
+	private MemoryBuffer1D<byte, Stride1D.Dense>? _res360s;
+
 	private SKBitmap? _inputBitmap;
+	private SKBitmap? _bitmap3s;
+	private SKBitmap? _bitmap5s;
 	private SKBitmap? _bitmap10s;
+	private SKBitmap? _bitmap30s;
 	private SKBitmap? _bitmap60s;
 	private SKBitmap? _bitmap180s;
+	private SKBitmap? _bitmap360s;
 	
 	private CancellationTokenSource? _cts;
 	private byte[]? _latestFrame;
@@ -60,15 +72,26 @@ public partial class MainPage : ContentPage
 			StatusLabel.Text = $"Selected: {format.Width}x{format.Height}@{format.FramesPerSecond} {format.PixelFormat} | GPU: {gpu.Name}";
 			
 			_mode1s = new Ayla.GPU.AccumulatorMode(gpu, width, height);
-			_mode10s = new Ayla.GPU.SlidingWindowMode(gpu, width, height, 10);
-			_mode60s = new Ayla.GPU.SlidingWindowMode(gpu, width, height, 60);
-			_mode180s = new Ayla.GPU.SlidingWindowMode(gpu, width, height, 180);
+			_window1s = new Ayla.GPU.SlidingWindowMode(gpu, width, height, 10);
+			_mode10s_agg = new Ayla.GPU.AccumulatorMode(gpu, width, height);
+			_window10s = new Ayla.GPU.SlidingWindowMode(gpu, width, height, 36);
 
 			_inputBuffer = gpu.Allocate1D<byte>(width * height);
+			_res3s = gpu.Allocate1D<byte>(width * height);
+			_res5s = gpu.Allocate1D<byte>(width * height);
+			_res10s = gpu.Allocate1D<byte>(width * height);
+			_res30s = gpu.Allocate1D<byte>(width * height);
+			_res60s = gpu.Allocate1D<byte>(width * height);
+			_res180s = gpu.Allocate1D<byte>(width * height);
+			_res360s = gpu.Allocate1D<byte>(width * height);
 			_inputBitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+			_bitmap3s = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+			_bitmap5s = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
 			_bitmap10s = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+			_bitmap30s = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
 			_bitmap60s = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
 			_bitmap180s = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+			_bitmap360s = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
 			
 			byte[] grayData = new byte[width * height];
 			byte[] resultData = new byte[width * height];
@@ -157,20 +180,40 @@ public partial class MainPage : ContentPage
 						if ((now - lastSecond).TotalSeconds >= 1.0)
 						{
 							var mode1sView = _mode1s.ComputeMode();
-							_mode10s.ProcessFrame(mode1sView.BaseView);
-							_mode60s.ProcessFrame(mode1sView.BaseView);
-							_mode180s.ProcessFrame(mode1sView.BaseView);
+							_window1s.ProcessFrame(mode1sView.BaseView);
+							_mode10s_agg.AddFrame(mode1sView.BaseView);
 							
+							if (_mode10s_agg.FramesCount >= 10)
+							{
+								var mode10sAggView = _mode10s_agg.ComputeMode();
+								_window10s.ProcessFrame(mode10sAggView.BaseView);
+								_mode10s_agg.Reset();
+								
+								_window10s.ComputeMode(3, _res30s.View);
+								_window10s.ComputeMode(6, _res60s.View);
+								_window10s.ComputeMode(18, _res180s.View);
+								_window10s.ComputeMode(36, _res360s.View);
+
+								UpdateBitmap(_bitmap30s, new ILGPU.Runtime.ArrayView2D<byte, ILGPU.Stride2D.DenseX>(_res30s.View, new LongIndex2D(width, height), new ILGPU.Stride2D.DenseX()), resultData);
+								UpdateBitmap(_bitmap60s, new ILGPU.Runtime.ArrayView2D<byte, ILGPU.Stride2D.DenseX>(_res60s.View, new LongIndex2D(width, height), new ILGPU.Stride2D.DenseX()), resultData);
+								UpdateBitmap(_bitmap180s, new ILGPU.Runtime.ArrayView2D<byte, ILGPU.Stride2D.DenseX>(_res180s.View, new LongIndex2D(width, height), new ILGPU.Stride2D.DenseX()), resultData);
+								UpdateBitmap(_bitmap360s, new ILGPU.Runtime.ArrayView2D<byte, ILGPU.Stride2D.DenseX>(_res360s.View, new LongIndex2D(width, height), new ILGPU.Stride2D.DenseX()), resultData);
+							}
+
 							_mode1s.Reset();
 							
+							_window1s.ComputeMode(3, _res3s.View);
+							_window1s.ComputeMode(5, _res5s.View);
+							_window1s.ComputeMode(10, _res10s.View);
+
 							// Update bitmaps
-							UpdateBitmap(_bitmap10s, _mode10s.ResultView, resultData);
-							UpdateBitmap(_bitmap60s, _mode60s.ResultView, resultData);
-							UpdateBitmap(_bitmap180s, _mode180s.ResultView, resultData);
+							UpdateBitmap(_bitmap3s, new ILGPU.Runtime.ArrayView2D<byte, ILGPU.Stride2D.DenseX>(_res3s.View, new LongIndex2D(width, height), new ILGPU.Stride2D.DenseX()), resultData);
+							UpdateBitmap(_bitmap5s, new ILGPU.Runtime.ArrayView2D<byte, ILGPU.Stride2D.DenseX>(_res5s.View, new LongIndex2D(width, height), new ILGPU.Stride2D.DenseX()), resultData);
+							UpdateBitmap(_bitmap10s, new ILGPU.Runtime.ArrayView2D<byte, ILGPU.Stride2D.DenseX>(_res10s.View, new LongIndex2D(width, height), new ILGPU.Stride2D.DenseX()), resultData);
 
 							double currentFps = fpsCounter / (now - lastSecond).TotalSeconds;
 							MainThread.BeginInvokeOnMainThread(() => {
-								StatusLabel.Text = $"FPS: {currentFps:F1} | 10s: {(_mode10s.IsWindowFilled ? "Ready" : "Filling")} | 60s: {(_mode60s.IsWindowFilled ? "Ready" : "Filling")} | 180s: {(_mode180s.IsWindowFilled ? "Ready" : "Filling")}";
+								StatusLabel.Text = $"FPS: {currentFps:F1} | 3s: {(_window1s.IsWindowFilled(3) ? "Ready" : "Filling")} | 5s: {(_window1s.IsWindowFilled(5) ? "Ready" : "Filling")} | 10s: {(_window1s.IsWindowFilled(10) ? "Ready" : "Filling")} | 30s: {(_window10s.IsWindowFilled(3) ? "Ready" : "Filling")} | 60s: {(_window10s.IsWindowFilled(6) ? "Ready" : "Filling")} | 180s: {(_window10s.IsWindowFilled(18) ? "Ready" : "Filling")} | 360s: {(_window10s.IsWindowFilled(36) ? "Ready" : "Filling")}";
 							});
 
 							lastSecond = now;
@@ -180,9 +223,13 @@ public partial class MainPage : ContentPage
 						MainThread.BeginInvokeOnMainThread(() =>
 						{
 							inputCanvasView.InvalidateSurface();
+							mode3sCanvasView.InvalidateSurface();
+							mode5sCanvasView.InvalidateSurface();
 							mode10sCanvasView.InvalidateSurface();
+							mode30sCanvasView.InvalidateSurface();
 							mode60sCanvasView.InvalidateSurface();
 							mode180sCanvasView.InvalidateSurface();
+							mode360sCanvasView.InvalidateSurface();
 						});
 					}
 				}
@@ -216,12 +263,16 @@ public partial class MainPage : ContentPage
 		}
 	}
 
-	private void OnPaintInputSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _inputBitmap);
-	private void OnPaint10sSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap10s);
-	private void OnPaint60sSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap60s);
-	private void OnPaint180sSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap180s);
+	private void OnPaintInputSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _inputBitmap, "Input");
+	private void OnPaint3sSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap3s, "3 Seconds");
+	private void OnPaint5sSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap5s, "5 Seconds");
+	private void OnPaint10sSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap10s, "10 Seconds");
+	private void OnPaint30sSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap30s, "30 Seconds");
+	private void OnPaint60sSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap60s, "60 Seconds");
+	private void OnPaint180sSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap180s, "180 Seconds");
+	private void OnPaint360sSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap360s, "360 Seconds");
 
-	private void DrawBitmap(SKCanvas canvas, SKImageInfo info, SKBitmap? bitmap)
+	private void DrawBitmap(SKCanvas canvas, SKImageInfo info, SKBitmap? bitmap, string label)
 	{
 		canvas.Clear(SKColors.Black);
 		if (bitmap != null)
@@ -236,6 +287,15 @@ public partial class MainPage : ContentPage
 				canvas.DrawBitmap(bitmap, new SKRect(x, y, x + w, y + h));
 			}
 		}
+		
+		using var paint = new SKPaint
+		{
+			Color = SKColors.White,
+			TextSize = 24,
+			IsAntialias = true,
+			Typeface = SKTypeface.FromFamilyName("Arial", SKFontStyle.Bold)
+		};
+		canvas.DrawText(label, 10, 30, paint);
 	}
 
 	protected override void OnDisappearing()
@@ -243,9 +303,16 @@ public partial class MainPage : ContentPage
 		base.OnDisappearing();
 		_cts?.Cancel();
 		(_mode1s as IDisposable)?.Dispose();
-		(_mode10s as IDisposable)?.Dispose();
-		(_mode60s as IDisposable)?.Dispose();
-		(_mode180s as IDisposable)?.Dispose();
+		(_window1s as IDisposable)?.Dispose();
+		(_mode10s_agg as IDisposable)?.Dispose();
+		(_window10s as IDisposable)?.Dispose();
 		_inputBuffer?.Dispose();
+		_res3s?.Dispose();
+		_res5s?.Dispose();
+		_res10s?.Dispose();
+		_res30s?.Dispose();
+		_res60s?.Dispose();
+		_res180s?.Dispose();
+		_res360s?.Dispose();
 	}
 }

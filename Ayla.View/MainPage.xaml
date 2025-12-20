@@ -5,11 +5,15 @@
              x:Class="Ayla.View.MainPage">
 
     <Grid BackgroundColor="Black" RowDefinitions="*,Auto">
-        <Grid Grid.Row="0" RowDefinitions="*,*" ColumnDefinitions="*,*">
+        <Grid Grid.Row="0" RowDefinitions="*,*" ColumnDefinitions="*,*,*,*">
             <skia:SKCanvasView x:Name="inputCanvasView" PaintSurface="OnPaintInputSurface" Grid.Row="0" Grid.Column="0" />
-            <skia:SKCanvasView x:Name="mode10sCanvasView" PaintSurface="OnPaint10sSurface" Grid.Row="0" Grid.Column="1" />
-            <skia:SKCanvasView x:Name="mode60sCanvasView" PaintSurface="OnPaint60sSurface" Grid.Row="1" Grid.Column="0" />
-            <skia:SKCanvasView x:Name="mode180sCanvasView" PaintSurface="OnPaint180sSurface" Grid.Row="1" Grid.Column="1" />
+            <skia:SKCanvasView x:Name="mode3sCanvasView" PaintSurface="OnPaint3sSurface" Grid.Row="0" Grid.Column="1" />
+            <skia:SKCanvasView x:Name="mode5sCanvasView" PaintSurface="OnPaint5sSurface" Grid.Row="0" Grid.Column="2" />
+            <skia:SKCanvasView x:Name="mode10sCanvasView" PaintSurface="OnPaint10sSurface" Grid.Row="0" Grid.Column="3" />
+            <skia:SKCanvasView x:Name="mode30sCanvasView" PaintSurface="OnPaint30sSurface" Grid.Row="1" Grid.Column="0" />
+            <skia:SKCanvasView x:Name="mode60sCanvasView" PaintSurface="OnPaint60sSurface" Grid.Row="1" Grid.Column="1" />
+            <skia:SKCanvasView x:Name="mode180sCanvasView" PaintSurface="OnPaint180sSurface" Grid.Row="1" Grid.Column="2" />
+            <skia:SKCanvasView x:Name="mode360sCanvasView" PaintSurface="OnPaint360sSurface" Grid.Row="1" Grid.Column="3" />
         </Grid>
         <Label x:Name="StatusLabel" Grid.Row="1" Text="Initializing..." TextColor="White" HorizontalOptions="Center" VerticalOptions="End" Margin="20" />
     </Grid>
