@@ -26,8 +26,7 @@ type CaptureTest() =
         for i, frameData in List.indexed frames do
             use frameBuffer = gpu.Allocate1D<byte>(int64 (width * height))
             frameBuffer.CopyFromCPU(frameData)
-            let frameView = ArrayView2D<byte, Stride2D.DenseX>(frameBuffer.View, LongIndex2D(int64 width, int64 height), Stride2D.DenseX())
-            let result = slidingWindow.ProcessFrame(frameView)
+            let result = slidingWindow.ProcessFrame(frameBuffer.View)
             
             // Just verify result view is not null and has correct size
             Assert.AreEqual(int64 width, result.Extent.X)

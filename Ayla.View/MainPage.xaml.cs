@@ -8,10 +8,17 @@ namespace Ayla.View;
 
 public partial class MainPage : ContentPage
 {
-	private Ayla.GPU.SlidingWindowMode? _slidingWindow;
+	private Ayla.GPU.AccumulatorMode? _mode1s;
+	private Ayla.GPU.SlidingWindowMode? _mode10s;
+	private Ayla.GPU.SlidingWindowMode? _mode60s;
+	private Ayla.GPU.SlidingWindowMode? _mode180s;
+	
 	private MemoryBuffer1D<byte, Stride1D.Dense>? _inputBuffer;
 	private SKBitmap? _inputBitmap;
-	private SKBitmap? _processedBitmap;
+	private SKBitmap? _bitmap10s;
+	private SKBitmap? _bitmap60s;
+	private SKBitmap? _bitmap180s;
+	
 	private CancellationTokenSource? _cts;
 	private byte[]? _latestFrame;
 	private int _frameCount;
@@ -37,10 +44,6 @@ public partial class MainPage : ContentPage
 
 			var device = devices.FirstOrDefault(d => d.Description == "Logitech BRIO (DirectShow)") ?? devices.Head;
 			var formats = Ayla.Capture.Devices.formats(device);
-			foreach (var f in formats)
-			{
-				Console.WriteLine($"[DEBUG_LOG] Device format: {f}");
-			}
 			if (formats.IsEmpty)
 			{
 				StatusLabel.Text = "No formats found for device.";
@@ -48,62 +51,37 @@ public partial class MainPage : ContentPage
 			}
 
 			var format = formats.Head;
-			// Log all available formats to see if we missed something
-			foreach (var f in formats)
-			{
-				Console.WriteLine($"[DEBUG_LOG] Available Format: {f}");
-			}
-			
-			// Prefer Gray8 if available, but FlashCap often gives YUY2 or RGB
-			StatusLabel.Text = $"Selected: {format.Width}x{format.Height}@{format.FramesPerSecond} {format.PixelFormat}";
 			
 			int width = format.Width;
 			int height = format.Height;
 			double fps = format.FramesPerSecond;
 			
-			// To achieve a 60-second window at high FPS without using massive VRAM,
-			// we sample the video stream.
-			// The user has 10GB free VRAM. 4K frame is ~8.8MB.
-			// Histogram (uint16) for 4K is ~4.5GB.
-			// 10 FPS for 60s = 600 frames = ~5.3GB.
-			// Total ~9.8GB. This should fit.
-			int targetSamplingFps = 10;
-			int sampleRate = (int)Math.Max(1.0, fps / (double)targetSamplingFps); 
-			int windowSize = (int)(60.0 * fps / sampleRate);
-			
-			// Ensure windowSize doesn't exceed 65535 because GPU uses uint16 counters
-			if (windowSize > 65535)
-			{
-				windowSize = 65535;
-				sampleRate = (int)Math.Ceiling(60.0 * fps / 65535.0);
-			}
-
 			var gpu = Ayla.GPU.GPU.gpu;
 			StatusLabel.Text = $"Selected: {format.Width}x{format.Height}@{format.FramesPerSecond} {format.PixelFormat} | GPU: {gpu.Name}";
 			
-			_slidingWindow = new Ayla.GPU.SlidingWindowMode(gpu, width, height, windowSize);
+			_mode1s = new Ayla.GPU.AccumulatorMode(gpu, width, height);
+			_mode10s = new Ayla.GPU.SlidingWindowMode(gpu, width, height, 10);
+			_mode60s = new Ayla.GPU.SlidingWindowMode(gpu, width, height, 60);
+			_mode180s = new Ayla.GPU.SlidingWindowMode(gpu, width, height, 180);
+
 			_inputBuffer = gpu.Allocate1D<byte>(width * height);
 			_inputBitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
-			_processedBitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+			_bitmap10s = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+			_bitmap60s = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+			_bitmap180s = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
 			
-			// Reuse buffers to avoid allocations in the loop
 			byte[] grayData = new byte[width * height];
 			byte[] resultData = new byte[width * height];
-
-			// Fill with red/blue to see if it's being cleared/drawn
-			using (var canvas = new SKCanvas(_inputBitmap)) canvas.Clear(SKColors.Red);
-			using (var canvas = new SKCanvas(_processedBitmap)) canvas.Clear(SKColors.Blue);
 
 			_cts = new CancellationTokenSource();
 			var token = _cts.Token;
 			var enumerable = Ayla.Capture.stream(device, format);
 
-			// Producer loop: keep only the latest frame
+			// Producer loop
 			_ = Task.Run(async () =>
 			{
 				try
 				{
-					MainThread.BeginInvokeOnMainThread(() => StatusLabel.Text += " | Producer Starting");
 					await foreach (var frameData in enumerable.WithCancellation(token))
 					{
 						Interlocked.Exchange(ref _latestFrame, frameData);
@@ -116,12 +94,14 @@ public partial class MainPage : ContentPage
 				}
 			}, token);
 
-			// Consumer loop: process frames as fast as possible
+			// Consumer loop
 			_ = Task.Run(() =>
 			{
 				try
 				{
-					MainThread.BeginInvokeOnMainThread(() => StatusLabel.Text += " | Consumer Started");
+					int fpsCounter = 0;
+					DateTime lastSecond = DateTime.Now;
+
 					while (!token.IsCancellationRequested)
 					{
 						var frameData = Interlocked.Exchange(ref _latestFrame, null);
@@ -131,183 +111,78 @@ public partial class MainPage : ContentPage
 							continue;
 						}
 
-						// Decode everything into grayscale byte array
+						// Decode to grayscale
 						bool decoded = false;
-						
-						// Try SkiaSharp decoding (for JPEG/PNG etc)
-						try
-						{
-							using var stream = new MemoryStream(frameData);
-							using var codec = SKCodec.Create(stream, out var result);
-							if (codec != null)
-							{
-								var info = new SKImageInfo(width, height, SKColorType.Gray8);
-								using var tempBitmap = new SKBitmap(info);
-								var decodeResult = codec.GetPixels(tempBitmap.Info, tempBitmap.GetPixels());
-								
-								if (decodeResult != SKCodecResult.Success && decodeResult != SKCodecResult.IncompleteInput)
-								{
-									// Try Rgba8888 as fallback for decoding
-									var infoRgba = new SKImageInfo(width, height, SKColorType.Rgba8888);
-									using var tempBitmapRgba = new SKBitmap(infoRgba);
-									decodeResult = codec.GetPixels(tempBitmapRgba.Info, tempBitmapRgba.GetPixels());
-									
-									if (decodeResult == SKCodecResult.Success || decodeResult == SKCodecResult.IncompleteInput)
-									{
-										var pixels = tempBitmapRgba.Bytes;
-										Parallel.For(0, width * height, i =>
-										{
-											grayData[i] = (byte)((pixels[i * 4] + pixels[i * 4 + 1] + pixels[i * 4 + 2]) / 3);
-										});
-										decoded = true;
-									}
-								}
-								else
-								{
-									var pixels = tempBitmap.Bytes;
-									int toCopy = Math.Min(pixels.Length, grayData.Length);
-									Buffer.BlockCopy(pixels, 0, grayData, 0, toCopy);
+						if (frameData.Length == width * height * 2) {
+							Parallel.For(0, width * height, i => grayData[i] = frameData[i * 2]);
+							decoded = true;
+						} else if (frameData.Length == width * height) {
+							Buffer.BlockCopy(frameData, 0, grayData, 0, width * height);
+							decoded = true;
+						} else {
+							// Basic fallbacks
+							try {
+								using var stream = new MemoryStream(frameData);
+								using var bitmap = SKBitmap.Decode(stream);
+								if (bitmap != null) {
+									using var grayBitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Gray8));
+									bitmap.ScalePixels(grayBitmap, SKFilterQuality.Low);
+									var pixels = grayBitmap.Bytes;
+									Buffer.BlockCopy(pixels, 0, grayData, 0, Math.Min(pixels.Length, grayData.Length));
 									decoded = true;
 								}
-
-								if (!decoded)
-								{
-									string msg = $"SKCodec.GetPixels failed: {decodeResult}";
-									Console.WriteLine($"[DEBUG_LOG] {msg}");
-									MainThread.BeginInvokeOnMainThread(() => StatusLabel.Text = msg);
-								}
-							}
-							else
-							{
-								string msg = $"SKCodec.Create failed: {result} for {frameData.Length} bytes";
-								Console.WriteLine($"[DEBUG_LOG] {msg}");
-								MainThread.BeginInvokeOnMainThread(() => StatusLabel.Text = msg);
-							}
-						}
-						catch (Exception ex)
-						{
-							Console.WriteLine($"[DEBUG_LOG] SKCodec Exception: {ex.Message}");
+							} catch { }
 						}
 
-						// Fallback to manual decoding for common raw formats
-						if (!decoded)
-						{
-							if (frameData.Length == width * height * 2) // Likely YUY2
-							{
-								Parallel.For(0, width * height, i =>
-								{
-									grayData[i] = frameData[i * 2]; // Y0 U0 Y1 V0 -> Y0 Y1...
-								});
-								decoded = true;
-							}
-							else if (frameData.Length == width * height * 3) // Likely RGB24
-							{
-								Parallel.For(0, width * height, i =>
-								{
-									grayData[i] = (byte)((frameData[i * 3] + frameData[i * 3 + 1] + frameData[i * 3 + 2]) / 3);
-								});
-								decoded = true;
-							}
-							else if (frameData.Length == width * height * 4) // Likely ARGB32 or RGB32
-							{
-								Parallel.For(0, width * height, i =>
-								{
-									grayData[i] = (byte)((frameData[i * 4] + frameData[i * 4 + 1] + frameData[i * 4 + 2]) / 3);
-								});
-								decoded = true;
-							}
-							else if (frameData.Length == width * height) // Already Gray8?
-							{
-								Buffer.BlockCopy(frameData, 0, grayData, 0, width * height);
-								decoded = true;
-							}
-						}
-
-						if (!decoded)
-						{
-							MainThread.BeginInvokeOnMainThread(() => StatusLabel.Text = $"Unknown Format: {frameData.Length} bytes for {width}x{height}");
-							continue;
-						}
+						if (!decoded) continue;
 
 						_inputBuffer.CopyFromCPU(grayData);
-						var frameView = new ArrayView2D<byte, Stride2D.DenseX>(_inputBuffer.View, new LongIndex2D(width, height), new Stride2D.DenseX());
-
-						// Copy input to its bitmap
-						lock (_inputBitmap)
-						{
-							unsafe
-							{
+						
+						// Update input bitmap
+						lock (_inputBitmap) {
+							unsafe {
 								byte* ptr = (byte*)_inputBitmap.GetPixels().ToPointer();
-								Parallel.For(0, width * height, i =>
-								{
+								Parallel.For(0, width * height, i => {
 									byte val = grayData[i];
-									ptr[i * 4] = val;     // R
-									ptr[i * 4 + 1] = val; // G
-									ptr[i * 4 + 2] = val; // B
-									ptr[i * 4 + 3] = 255; // A
+									ptr[i * 4] = val; ptr[i * 4 + 1] = val; ptr[i * 4 + 2] = val; ptr[i * 4 + 3] = 255;
 								});
 							}
 						}
-						
-						// Only update the sliding window at the sampling rate
-						ILGPU.Runtime.ArrayView2D<byte, ILGPU.Stride2D.DenseX> resultView;
-						if (_frameCount % sampleRate == 0)
-						{
-							resultView = _slidingWindow.ProcessFrame(frameView);
-						}
-						else
-						{
-							resultView = _slidingWindow.ResultView;
-						}
-						
-						_frameCount++;
+
+						// Add to 1s accumulator
+						_mode1s.AddFrame(_inputBuffer.View);
+						fpsCounter++;
+
 						var now = DateTime.Now;
-						var elapsed = now - _lastFpsUpdate;
-						if (elapsed.TotalSeconds >= 1.0)
+						if ((now - lastSecond).TotalSeconds >= 1.0)
 						{
-							double currentFps = (_frameCount - _lastFrameCount) / elapsed.TotalSeconds;
-							_lastFpsUpdate = now;
-							_lastFrameCount = _frameCount;
-							bool isFilled = _slidingWindow.IsWindowFilled;
-							int currentIdx = _slidingWindow.CurrentFrameIndex;
-							MainThread.BeginInvokeOnMainThread(() =>
-							{
-								string windowStatus = isFilled ? "Full" : $"Filling ({currentIdx}/{windowSize})";
-								StatusLabel.Text = $"Capturing from {device.Name} ({width}x{height} @ {currentFps:F1} FPS) - Window: {windowStatus} (60s @ 1/{sampleRate}) - Total Frames: {_frameCount}";
+							var mode1sView = _mode1s.ComputeMode();
+							_mode10s.ProcessFrame(mode1sView.BaseView);
+							_mode60s.ProcessFrame(mode1sView.BaseView);
+							_mode180s.ProcessFrame(mode1sView.BaseView);
+							
+							_mode1s.Reset();
+							
+							// Update bitmaps
+							UpdateBitmap(_bitmap10s, _mode10s.ResultView, resultData);
+							UpdateBitmap(_bitmap60s, _mode60s.ResultView, resultData);
+							UpdateBitmap(_bitmap180s, _mode180s.ResultView, resultData);
+
+							double currentFps = fpsCounter / (now - lastSecond).TotalSeconds;
+							MainThread.BeginInvokeOnMainThread(() => {
+								StatusLabel.Text = $"FPS: {currentFps:F1} | 10s: {(_mode10s.IsWindowFilled ? "Ready" : "Filling")} | 60s: {(_mode60s.IsWindowFilled ? "Ready" : "Filling")} | 180s: {(_mode180s.IsWindowFilled ? "Ready" : "Filling")}";
 							});
-						}
 
-						// Copy back to processed bitmap
-						lock (_processedBitmap)
-						{
-							resultView.BaseView.CopyToCPU(resultData);
-
-							// Diagnostic: Check if we have any non-zero data
-							if (_frameCount % 60 == 0)
-							{
-								long sum = 0;
-								for (int i = 0; i < resultData.Length; i++) sum += resultData[i];
-								Console.WriteLine($"[DEBUG_LOG] Frame {_frameCount}: Result sum = {sum}, Window Filled: {_slidingWindow.IsWindowFilled}, Index: {_slidingWindow.CurrentFrameIndex}");
-							}
-
-							unsafe
-							{
-								byte* ptr = (byte*)_processedBitmap.GetPixels().ToPointer();
-								Parallel.For(0, width * height, i =>
-								{
-									byte val = resultData[i];
-									ptr[i * 4] = val;     // R
-									ptr[i * 4 + 1] = val; // G
-									ptr[i * 4 + 2] = val; // B
-									ptr[i * 4 + 3] = 255; // A
-								});
-							}
+							lastSecond = now;
+							fpsCounter = 0;
 						}
 
 						MainThread.BeginInvokeOnMainThread(() =>
 						{
 							inputCanvasView.InvalidateSurface();
-							processedCanvasView.InvalidateSurface();
+							mode10sCanvasView.InvalidateSurface();
+							mode60sCanvasView.InvalidateSurface();
+							mode180sCanvasView.InvalidateSurface();
 						});
 					}
 				}
@@ -324,42 +199,41 @@ public partial class MainPage : ContentPage
 		}
 	}
 
-	private void OnPaintInputSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e)
+	private void UpdateBitmap(SKBitmap bitmap, ILGPU.Runtime.ArrayView2D<byte, ILGPU.Stride2D.DenseX> view, byte[] buffer)
 	{
-		var canvas = e.Surface.Canvas;
-		canvas.Clear(SKColors.Black);
-
-		if (_inputBitmap != null)
+		lock (bitmap)
 		{
-			lock (_inputBitmap)
+			view.BaseView.CopyToCPU(buffer);
+			unsafe
 			{
-				var info = e.Info;
-				float scale = Math.Min((float)info.Width / _inputBitmap.Width, (float)info.Height / _inputBitmap.Height);
-				float w = _inputBitmap.Width * scale;
-				float h = _inputBitmap.Height * scale;
-				float x = (info.Width - w) / 2f;
-				float y = (info.Height - h) / 2f;
-				canvas.DrawBitmap(_inputBitmap, new SKRect(x, y, x + w, y + h));
+				byte* ptr = (byte*)bitmap.GetPixels().ToPointer();
+				Parallel.For(0, buffer.Length, i =>
+				{
+					byte val = buffer[i];
+					ptr[i * 4] = val; ptr[i * 4 + 1] = val; ptr[i * 4 + 2] = val; ptr[i * 4 + 3] = 255;
+				});
 			}
 		}
 	}
 
-	private void OnPaintProcessedSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e)
-	{
-		var canvas = e.Surface.Canvas;
-		canvas.Clear(SKColors.Black);
+	private void OnPaintInputSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _inputBitmap);
+	private void OnPaint10sSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap10s);
+	private void OnPaint60sSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap60s);
+	private void OnPaint180sSurface(object sender, SkiaSharp.Views.Maui.SKPaintSurfaceEventArgs e) => DrawBitmap(e.Surface.Canvas, e.Info, _bitmap180s);
 
-		if (_processedBitmap != null)
+	private void DrawBitmap(SKCanvas canvas, SKImageInfo info, SKBitmap? bitmap)
+	{
+		canvas.Clear(SKColors.Black);
+		if (bitmap != null)
 		{
-			lock (_processedBitmap)
+			lock (bitmap)
 			{
-				var info = e.Info;
-				float scale = Math.Min((float)info.Width / _processedBitmap.Width, (float)info.Height / _processedBitmap.Height);
-				float w = _processedBitmap.Width * scale;
-				float h = _processedBitmap.Height * scale;
+				float scale = Math.Min((float)info.Width / bitmap.Width, (float)info.Height / bitmap.Height);
+				float w = bitmap.Width * scale;
+				float h = bitmap.Height * scale;
 				float x = (info.Width - w) / 2f;
 				float y = (info.Height - h) / 2f;
-				canvas.DrawBitmap(_processedBitmap, new SKRect(x, y, x + w, y + h));
+				canvas.DrawBitmap(bitmap, new SKRect(x, y, x + w, y + h));
 			}
 		}
 	}
@@ -368,7 +242,10 @@ public partial class MainPage : ContentPage
 	{
 		base.OnDisappearing();
 		_cts?.Cancel();
-		(_slidingWindow as IDisposable)?.Dispose();
+		(_mode1s as IDisposable)?.Dispose();
+		(_mode10s as IDisposable)?.Dispose();
+		(_mode60s as IDisposable)?.Dispose();
+		(_mode180s as IDisposable)?.Dispose();
 		_inputBuffer?.Dispose();
 	}
 }
