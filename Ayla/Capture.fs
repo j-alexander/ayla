@@ -34,14 +34,13 @@ module Capture =
         
         asyncSeq {
             let! subscription = device.OpenAsync(format, arrived, cts.Token) |> Async.AwaitTask
-            do! subscription.StartAsync() |> Async.AwaitTask
             try
+                do! subscription.StartAsync() |> Async.AwaitTask
                 while not cts.IsCancellationRequested do
                     let mutable item = null
                     if queue.TryTake(&item, 100, cts.Token) then
                         yield item
             finally
-                subscription.StopAsync().Wait()
                 subscription.Dispose()
                 cts.Dispose()
                 queue.Dispose()
