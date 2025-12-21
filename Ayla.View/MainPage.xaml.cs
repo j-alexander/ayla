@@ -86,23 +86,48 @@ public partial class MainPage : ContentPage
 
 				var optionsList = filteredFormats.Any() ? filteredFormats : formats.ToList();
 				
-				// Group by resolution
-				var resolutions = optionsList
-					.Select(f => $"{f.Width}x{f.Height}")
+				// Group by width
+				var widths = optionsList
+					.Select(f => f.Width.ToString())
 					.Distinct()
-					.OrderByDescending(s => int.Parse(s.Split('x')[0]))
+					.OrderByDescending(int.Parse)
 					.ToArray();
 
-				var selectedResolution = await DisplayActionSheet("Select Resolution", "Cancel", null, resolutions);
-				if (selectedResolution == "Cancel" || string.IsNullOrEmpty(selectedResolution))
+				var selectedWidthStr = await DisplayActionSheet("Select Width", "Cancel", null, widths);
+				if (selectedWidthStr == "Cancel" || string.IsNullOrEmpty(selectedWidthStr))
 				{
-					StatusLabel.Text = "Resolution selection cancelled.";
+					StatusLabel.Text = "Width selection cancelled.";
 					return;
+				}
+				int selectedWidth = int.Parse(selectedWidthStr);
+
+				// Get heights for the selected width
+				var heights = optionsList
+					.Where(f => f.Width == selectedWidth)
+					.Select(f => f.Height.ToString())
+					.Distinct()
+					.OrderByDescending(int.Parse)
+					.ToArray();
+
+				int selectedHeight;
+				if (heights.Length == 1)
+				{
+					selectedHeight = int.Parse(heights[0]);
+				}
+				else
+				{
+					var selectedHeightStr = await DisplayActionSheet("Select Height", "Cancel", null, heights);
+					if (selectedHeightStr == "Cancel" || string.IsNullOrEmpty(selectedHeightStr))
+					{
+						StatusLabel.Text = "Height selection cancelled.";
+						return;
+					}
+					selectedHeight = int.Parse(selectedHeightStr);
 				}
 
 				// Filter formats for the selected resolution
 				var formatsForResolution = optionsList
-					.Where(f => $"{f.Width}x{f.Height}" == selectedResolution)
+					.Where(f => f.Width == selectedWidth && f.Height == selectedHeight)
 					.OrderByDescending(f => f.FramesPerSecond)
 					.ToList();
 
