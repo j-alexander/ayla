@@ -3,6 +3,7 @@
 open ILGPU
 open ILGPU.Runtime
 open ILGPU.Runtime.Cuda
+open ILGPU.Runtime.CPU
 open ILGPU.Algorithms
 
 type SlidingWindowMode(gpu: Accelerator, width: int, height: int, maxWindowSize: int) =
@@ -183,7 +184,16 @@ type AccumulatorMode(gpu: Accelerator, width: int, height: int) =
             resultFrame1D.Dispose()
 
 module GPU =
-    let context = Context.Create(fun builder -> builder.Cuda().Optimize(OptimizationLevel.O2) |> ignore)
+    let context = 
+        Context.Create(fun builder -> 
+            builder
+                .Cuda()
+                .CPU()
+                .Optimize(OptimizationLevel.O2) 
+            |> ignore)
+
     let gpu = 
-        let device = context.GetCudaDevice(0)
-        device.CreateAccelerator(context)
+        if context.Devices.Length > 0 && context.Devices |> Seq.exists (fun d -> d.AcceleratorType = AcceleratorType.Cuda) then
+            context.GetCudaDevice(0).CreateAccelerator(context)
+        else
+            context.GetCPUDevice(0).CreateAccelerator(context)

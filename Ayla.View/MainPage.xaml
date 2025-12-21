@@ -5,19 +5,10 @@
              x:Class="Ayla.View.MainPage">
 
     <Grid BackgroundColor="Black" RowDefinitions="*,Auto">
-        <Grid Grid.Row="0" RowDefinitions="*,*,*" ColumnDefinitions="*,*,*,*">
-            <skia:SKCanvasView x:Name="inputCanvasView" PaintSurface="OnPaintInputSurface" Grid.Row="0" Grid.Column="0" />
-            <skia:SKCanvasView x:Name="mode16fCanvasView" PaintSurface="OnPaint16fSurface" Grid.Row="0" Grid.Column="1" />
-            <skia:SKCanvasView x:Name="mode32fCanvasView" PaintSurface="OnPaint32fSurface" Grid.Row="0" Grid.Column="2" />
-            <skia:SKCanvasView x:Name="mode64fCanvasView" PaintSurface="OnPaint64fSurface" Grid.Row="0" Grid.Column="3" />
-            <skia:SKCanvasView x:Name="mode128fCanvasView" PaintSurface="OnPaint128fSurface" Grid.Row="1" Grid.Column="0" />
-            <skia:SKCanvasView x:Name="mode256fCanvasView" PaintSurface="OnPaint256fSurface" Grid.Row="1" Grid.Column="1" />
-            <skia:SKCanvasView x:Name="mode512fCanvasView" PaintSurface="OnPaint512fSurface" Grid.Row="1" Grid.Column="2" />
-            <skia:SKCanvasView x:Name="mode1024fCanvasView" PaintSurface="OnPaint1024fSurface" Grid.Row="1" Grid.Column="3" />
-            <skia:SKCanvasView x:Name="mode2048fCanvasView" PaintSurface="OnPaint2048fSurface" Grid.Row="2" Grid.Column="0" />
-            <skia:SKCanvasView x:Name="mode4096fCanvasView" PaintSurface="OnPaint4096fSurface" Grid.Row="2" Grid.Column="1" />
-            <skia:SKCanvasView x:Name="mode8192fCanvasView" PaintSurface="OnPaint8192fSurface" Grid.Row="2" Grid.Column="2" />
-            <skia:SKCanvasView x:Name="mode16384fCanvasView" PaintSurface="OnPaint16384fSurface" Grid.Row="2" Grid.Column="3" />
+        <Grid Grid.Row="0" ColumnDefinitions="*,*,*">
+            <skia:SKCanvasView x:Name="inputCanvasView" PaintSurface="OnPaintInputSurface" Grid.Column="0" />
+            <skia:SKCanvasView x:Name="mode16fCanvasView" PaintSurface="OnPaint16fSurface" Grid.Column="1" />
+            <skia:SKCanvasView x:Name="mode32fCanvasView" PaintSurface="OnPaint32fSurface" Grid.Column="2" />
         </Grid>
         <Label x:Name="StatusLabel" Grid.Row="1" Text="Initializing..." TextColor="White" HorizontalOptions="Center" VerticalOptions="End" Margin="20" />
     </Grid>
