@@ -23,6 +23,11 @@ public partial class MainPage : ContentPage
 	public MainPage()
 	{
 		InitializeComponent();
+	}
+
+	protected override void OnAppearing()
+	{
+		base.OnAppearing();
 		StartCapture();
 	}
 
@@ -37,7 +42,28 @@ public partial class MainPage : ContentPage
 				return;
 			}
 
-			var device = devices.FirstOrDefault(d => d.Description.Contains("FaceTime")) ?? devices.FirstOrDefault() ?? devices.Head;
+			FlashCap.CaptureDeviceDescriptor? device = null;
+			if (devices.Length == 1)
+			{
+				device = devices.Head;
+			}
+			else
+			{
+				var deviceNames = devices.Select(d => d.Name).ToArray();
+				var selectedName = await DisplayActionSheet("Select Camera", "Cancel", null, deviceNames);
+				if (selectedName == "Cancel" || string.IsNullOrEmpty(selectedName))
+				{
+					StatusLabel.Text = "Camera selection cancelled.";
+					return;
+				}
+				device = devices.FirstOrDefault(d => d.Name == selectedName);
+			}
+
+			if (device == null)
+			{
+				StatusLabel.Text = "No device selected.";
+				return;
+			}
 			
 			var formats = Ayla.Capture.Devices.formats(device);
 			if (formats.IsEmpty)
@@ -46,7 +72,66 @@ public partial class MainPage : ContentPage
 				return;
 			}
 
-			var format = formats.FirstOrDefault(f => f.Width == 1280 && f.Height == 720) ?? formats.Head;
+			FlashCap.VideoCharacteristics? format = null;
+			if (formats.Length == 1)
+			{
+				format = formats.Head;
+			}
+			else
+			{
+				// Filter for some common sensible formats or just show all
+				var filteredFormats = formats
+					.Where(f => f.Width >= 640 && f.Width <= 1920)
+					.ToList();
+
+				var optionsList = filteredFormats.Any() ? filteredFormats : formats.ToList();
+				
+				// Group by resolution
+				var resolutions = optionsList
+					.Select(f => $"{f.Width}x{f.Height}")
+					.Distinct()
+					.OrderByDescending(s => int.Parse(s.Split('x')[0]))
+					.ToArray();
+
+				var selectedResolution = await DisplayActionSheet("Select Resolution", "Cancel", null, resolutions);
+				if (selectedResolution == "Cancel" || string.IsNullOrEmpty(selectedResolution))
+				{
+					StatusLabel.Text = "Resolution selection cancelled.";
+					return;
+				}
+
+				// Filter formats for the selected resolution
+				var formatsForResolution = optionsList
+					.Where(f => $"{f.Width}x{f.Height}" == selectedResolution)
+					.OrderByDescending(f => f.FramesPerSecond)
+					.ToList();
+
+				if (formatsForResolution.Count == 1)
+				{
+					format = formatsForResolution[0];
+				}
+				else
+				{
+					var framerateOptions = formatsForResolution
+						.Select(f => $"{f.FramesPerSecond:F2} fps ({f.PixelFormat})")
+						.ToArray();
+
+					var selectedFramerateStr = await DisplayActionSheet("Select Framerate", "Cancel", null, framerateOptions);
+					if (selectedFramerateStr == "Cancel" || string.IsNullOrEmpty(selectedFramerateStr))
+					{
+						StatusLabel.Text = "Framerate selection cancelled.";
+						return;
+					}
+
+					format = formatsForResolution[Array.IndexOf(framerateOptions, selectedFramerateStr)];
+				}
+			}
+
+			if (format == null)
+			{
+				StatusLabel.Text = "No format selected.";
+				return;
+			}
 			
 			int width = format.Width;
 			int height = format.Height;
