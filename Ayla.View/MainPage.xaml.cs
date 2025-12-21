@@ -37,7 +37,8 @@ public partial class MainPage : ContentPage
 				return;
 			}
 
-			var device = devices.FirstOrDefault(d => d.Description == "Logitech BRIO (DirectShow)") ?? devices.Head;
+			var device = devices.FirstOrDefault(d => d.Description.Contains("FaceTime")) ?? devices.FirstOrDefault() ?? devices.Head;
+			
 			var formats = Ayla.Capture.Devices.formats(device);
 			if (formats.IsEmpty)
 			{
@@ -45,7 +46,7 @@ public partial class MainPage : ContentPage
 				return;
 			}
 
-			var format = formats.Head;
+			var format = formats.FirstOrDefault(f => f.Width == 1280 && f.Height == 720) ?? formats.Head;
 			
 			int width = format.Width;
 			int height = format.Height;

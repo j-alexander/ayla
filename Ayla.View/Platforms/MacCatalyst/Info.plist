@@ -35,7 +35,9 @@
 	<key>XSAppIconAssets</key>
 	<string>Assets.xcassets/appicon.appiconset</string>
 	<key>NSCameraUsageDescription</key>
-	<string>This app needs access to the camera to capture video for processing.</string>
+	<string>Ayla needs access to the camera to process video frames.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Ayla needs access to the microphone.</string>
 	<key>NSCameraUseContinuityCameraDeviceType</key>
 	<true/>
 	<key>NSCameraUseExternalDeviceType</key>

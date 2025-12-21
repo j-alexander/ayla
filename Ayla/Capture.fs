@@ -15,7 +15,7 @@ module Capture =
             let devices = new CaptureDevices()
             devices.GetDescriptors()
             |> List.ofArray
-            
+
         let formats(descriptor:CaptureDeviceDescriptor) =
             descriptor.Characteristics
             |> List.ofArray
